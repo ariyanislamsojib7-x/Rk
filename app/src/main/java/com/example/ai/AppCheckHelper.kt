@@ -25,14 +25,19 @@ data class AppCheckDiagnostics(
     val packageName: String,
     val debugToken: String?,
     val sha1Fingerprint: String?,
-    val sha256Fingerprint: String?
+    val sha256Fingerprint: String?,
+    val initError: String? = null
 ) {
     val firebaseConsoleUrl: String
         get() = "https://console.firebase.google.com/project/$projectId/appcheck/apps"
 }
 
+@Volatile
+private var lastInitError: String? = null
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
+        lastInitError = null
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
@@ -93,28 +98,41 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
         }
     } catch (e: Exception) {
+        lastInitError = e.localizedMessage ?: e.javaClass.simpleName
         Log.e(TAG, "App Check initialization failed", e)
     }
 }
 
 fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
-    val app = runCatching {
+    var diagError = lastInitError
+    val app = try {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         } else {
             FirebaseApp.getInstance()
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        diagError = diagError ?: (e.localizedMessage ?: e.javaClass.simpleName)
+        null
+    }
 
     val projectId = app?.options?.projectId.orEmpty().ifBlank { "jarvis-ultimate-10f15" }
 
-    val debugToken = if (BuildConfig.DEBUG && app != null) {
-        val prefs = context.getSharedPreferences(
-            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
-            Context.MODE_PRIVATE
-        )
-        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
-            ?: BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN.takeIf { it.isNotBlank() }
+    val debugToken = if (BuildConfig.DEBUG) {
+        val envToken = BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN.takeIf { it.isNotBlank() }
+        if (app != null) {
+            val prefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+                Context.MODE_PRIVATE
+            )
+            prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+                ?: envToken
+                ?: UUID.randomUUID().toString().also { generated ->
+                    prefs.edit().putString(DEBUG_SECRET_KEY, generated).commit()
+                }
+        } else {
+            envToken
+        }
     } else {
         null
     }
@@ -126,7 +144,8 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         packageName = context.packageName,
         debugToken = debugToken,
         sha1Fingerprint = certBytes?.let { digestHex(it, "SHA-1") },
-        sha256Fingerprint = certBytes?.let { digestHex(it, "SHA-256") }
+        sha256Fingerprint = certBytes?.let { digestHex(it, "SHA-256") },
+        initError = diagError ?: if (app == null) "FirebaseApp is not initialized (check app/google-services.json)." else null
     )
 }
 

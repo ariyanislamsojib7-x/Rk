@@ -158,13 +158,29 @@ fun SettingsScreen(
                     copyTag = "copy_project_id",
                     onCopy = { copyValue("Project ID", diagnostics.projectId) }
                 )
-                if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
+                if (diagnostics.isDebugBuild) {
                     Spacer(Modifier.height(6.dp))
-                    DiagnosticCopyBox(
-                        label = "App Check Debug Token (Copy & Add in Firebase)",
-                        value = diagnostics.debugToken,
-                        copyTag = "copy_debug_token_button",
-                        onCopy = { copyValue("Debug Token", diagnostics.debugToken) }
+                    if (!diagnostics.debugToken.isNullOrBlank()) {
+                        DiagnosticCopyBox(
+                            label = "App Check Debug Token (Copy & Add in Firebase)",
+                            value = diagnostics.debugToken,
+                            copyTag = "copy_debug_token_button",
+                            onCopy = { copyValue("Debug Token", diagnostics.debugToken) }
+                        )
+                    } else {
+                        Text(
+                            text = "Debug Token unavailable: ${diagnostics.initError ?: "Check google-services.json or set FIREBASE_APPCHECK_DEBUG_TOKEN secret."}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusCoral
+                        )
+                    }
+                }
+                if (!diagnostics.initError.isNullOrBlank() && !diagnostics.debugToken.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Init note: ${diagnostics.initError}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusCoral
                     )
                 }
                 if (!diagnostics.sha1Fingerprint.isNullOrBlank()) {
