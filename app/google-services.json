@@ -1,1 +1,29 @@
-
+{
+  "project_info": {
+    "project_number": "1073843621937",
+    "project_id": "jarvis-ultimate-18001",
+    "storage_bucket": "jarvis-ultimate-18001.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1073843621937:android:28339cbbb51f990562c510",
+        "android_client_info": {
+          "package_name": "com.aistudio.jarvisultimate.kxqrmv"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjQ5yvsw_qEZSpOyytT7X5prJQYjOaxys"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
