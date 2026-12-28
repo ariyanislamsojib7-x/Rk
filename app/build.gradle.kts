@@ -1,5 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-
+val firebaseAppCheckDebugToken =
+    providers.environmentVariable("FIREBASE_APPCHECK_DEBUG_TOKEN").orElse("").get()
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -19,8 +20,14 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    buildConfigField(
+        "String",
+        "FIREBASE_APPCHECK_DEBUG_TOKEN",
+        "\"$firebaseAppCheckDebugToken\""
+    )
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-  }
+}
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
