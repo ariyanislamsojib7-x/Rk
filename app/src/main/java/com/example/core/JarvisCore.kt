@@ -138,6 +138,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val partialTranscript: StateFlow<String> = voiceService.partialText
     val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
     val bengaliVoiceAvailable: StateFlow<Boolean> = ttsManager.bengaliVoiceAvailable
+    val availableVoices: StateFlow<List<com.example.voice.VoiceInfo>> = ttsManager.availableVoices
+    val activeVoiceLabel: StateFlow<String> = ttsManager.activeVoiceLabel
 
     // Dynamic UI state
     private val _phase = MutableStateFlow(AssistantPhase.IDLE)
@@ -161,7 +163,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val _attachedMedia = MutableStateFlow<AttachedMedia?>(null)
     val attachedMedia: StateFlow<AttachedMedia?> = _attachedMedia.asStateFlow()
 
-    private val _telemetry = MutableStateFlow(deviceController.collectTelemetry())
+    private val _telemetry = MutableStateFlow(deviceController.collectQuickTelemetry(0))
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
 
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
@@ -277,13 +279,37 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             )
 
             val currentSettings = settings.value
-            val approvedMemories = memoryManager.getApprovedSnapshot()
-            val freshTelemetry = withContext(Dispatchers.IO) { deviceController.collectTelemetry() }
+            val (approvedMemories, freshTelemetry, recentDb) = withContext(Dispatchers.IO) {
+                Triple(
+                    memoryManager.getApprovedSnapshot(),
+                    deviceController.collectQuickTelemetry(_telemetry.value.installedAppCount),
+                    conversationDao.getRecentMessages(6).reversed().dropLast(1)
+                )
+            }
             _telemetry.value = freshTelemetry
 
-            val recentDb = conversationDao.getRecentMessages(10).reversed().dropLast(1)
-            val historyContents = recentDb.map { msg ->
-                content(if (msg.role == "user") "user" else "model") { text(msg.text) }
+            val cleanedDb = recentDb.filter { msg ->
+                msg.role != "system" &&
+                    msg.executionStatus != "FAILED" &&
+                    msg.executionStatus != "CANCELLED"
+            }
+            val alternatingPairs = mutableListOf<com.example.data.ConversationMessageEntity>()
+            for (msg in cleanedDb) {
+                val roleKey = if (msg.role == "user") "user" else "model"
+                val prevKey = alternatingPairs.lastOrNull()?.let { if (it.role == "user") "user" else "model" }
+                if (prevKey == null && roleKey == "model") continue
+                if (prevKey == roleKey) {
+                    alternatingPairs[alternatingPairs.lastIndex] = msg
+                } else {
+                    alternatingPairs.add(msg)
+                }
+            }
+            if (alternatingPairs.lastOrNull()?.role == "user") {
+                alternatingPairs.removeAt(alternatingPairs.lastIndex)
+            }
+            val historyContents = alternatingPairs.map { msg ->
+                val compactText = if (msg.text.length > 280) msg.text.take(280) + "…" else msg.text
+                content(if (msg.role == "user") "user" else "model") { text(compactText) }
             }
 
             val sysPrompt = taskPlanner.buildSystemPrompt(
@@ -301,7 +327,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     systemPrompt = sysPrompt,
                     recentHistory = historyContents,
                     userInput = displayPrompt,
-                    attachedImage = media?.bitmap
+                    attachedImage = media?.bitmap,
+                    onFirstChunk = {
+                        _activeStatusLine.value = "Receiving reply…"
+                    }
                 )
                 _attachedMedia.value = null
 
@@ -351,16 +380,6 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     else -> null
                 }
 
-                conversationDao.insert(
-                    ConversationMessageEntity(
-                        role = "assistant",
-                        text = finalReply,
-                        language = plan.detectedLanguage,
-                        toolSummary = summaryTag,
-                        executionStatus = overallStatus
-                    )
-                )
-
                 if (pausedForConfirm) {
                     _phase.value = AssistantPhase.AWAITING_CONFIRMATION
                     _activeStatusLine.value = "Awaiting your confirmation"
@@ -370,6 +389,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         text = plan.spokenReply.ifBlank { finalReply },
                         languageHint = plan.detectedLanguage,
                         autoListenAfter = currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS
+                    )
+                }
+
+                viewModelScope.launch(Dispatchers.IO) {
+                    conversationDao.insert(
+                        ConversationMessageEntity(
+                            role = "assistant",
+                            text = finalReply,
+                            language = plan.detectedLanguage,
+                            toolSummary = summaryTag,
+                            executionStatus = overallStatus
+                        )
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -734,8 +765,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     fun testAssistantVoice() {
         val s = settings.value
-        val sample = if (s.languageMode == LanguageMode.BENGALI) {
-            "নমস্কার! আমি ${s.assistantName}। আপনার নির্দেশের জন্য প্রস্তুত।"
+        val sample = if (s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale) {
+            "নমস্কার! আমি ${s.assistantName}, আপনার ব্যক্তিগত সহকারী। বলুন, আমি আপনাকে কীভাবে সাহায্য করতে পারি?"
         } else {
             "Systems online. I am ${s.assistantName}, ready for your command."
         }
@@ -744,7 +775,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             text = sample,
             rate = s.ttsRate,
             pitch = s.ttsPitch,
-            preferBengali = s.languageMode == LanguageMode.BENGALI
+            preferBengali = s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale,
+            preferFemale = s.voiceStyle.preferFemale,
+            preferredVoiceName = s.preferredVoiceName
         ) {
             _phase.value = AssistantPhase.IDLE
         }
@@ -761,7 +794,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             text = text,
             rate = s.ttsRate,
             pitch = s.ttsPitch,
-            preferBengali = languageHint == "bn" || containsBengali(text)
+            preferBengali = languageHint == "bn" || containsBengali(text),
+            preferFemale = s.voiceStyle.preferFemale,
+            preferredVoiceName = s.preferredVoiceName
         ) {
             _phase.value = AssistantPhase.IDLE
             if (autoListenAfter) {
@@ -787,6 +822,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateWakeWord(word: String) = viewModelScope.launch { settingsManager.updateWakeWord(word) }
     fun updateLanguageMode(mode: LanguageMode) = viewModelScope.launch { settingsManager.updateLanguageMode(mode) }
     fun updateVoiceStyle(style: com.example.data.VoiceStyle) = viewModelScope.launch { settingsManager.updateVoiceStyle(style) }
+    fun updatePreferredVoice(voiceName: String) = viewModelScope.launch { settingsManager.updatePreferredVoiceName(voiceName) }
     fun updateListeningMode(mode: com.example.data.ListeningMode) = viewModelScope.launch { settingsManager.updateListeningMode(mode) }
     fun setAutoSpeak(enabled: Boolean) = viewModelScope.launch { settingsManager.setAutoSpeakResponses(enabled) }
     fun setConfirmSensitive(enabled: Boolean) = viewModelScope.launch { settingsManager.setConfirmSensitiveActions(enabled) }

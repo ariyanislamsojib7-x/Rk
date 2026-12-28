@@ -64,6 +64,7 @@ import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCoral
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.adaptiveBodyFont
+import com.example.voice.VoiceInfo
 
 @Composable
 fun SettingsScreen(
@@ -71,10 +72,13 @@ fun SettingsScreen(
     permissionStatuses: List<PermissionStatusItem>,
     foregroundServiceRunning: Boolean,
     bengaliVoiceAvailable: Boolean,
+    availableVoices: List<VoiceInfo>,
+    activeVoiceLabel: String,
     onUpdateName: (String) -> Unit,
     onUpdateWakeWord: (String) -> Unit,
     onUpdateLanguage: (LanguageMode) -> Unit,
     onUpdateVoiceStyle: (VoiceStyle) -> Unit,
+    onUpdatePreferredVoice: (String) -> Unit,
     onUpdateListeningMode: (ListeningMode) -> Unit,
     onUpdatePersonality: (String) -> Unit,
     onUpdateRate: (Float) -> Unit,
@@ -302,9 +306,44 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.voiceStyle == style,
                             onClick = { onUpdateVoiceStyle(style) },
-                            label = { Text(style.label) },
+                            label = {
+                                Text(
+                                    text = style.label,
+                                    fontFamily = adaptiveBodyFont(style.label)
+                                )
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("voice_style_${style.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Active voice: $activeVoiceLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ElectricCyan
+                )
+                if (availableVoices.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Installed Voices (optional override)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = settings.preferredVoiceName.isBlank(),
+                            onClick = { onUpdatePreferredVoice("") },
+                            label = { Text("Auto") },
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
+                        availableVoices.forEach { voice ->
+                            FilterChip(
+                                selected = settings.preferredVoiceName == voice.name,
+                                onClick = { onUpdatePreferredVoice(voice.name) },
+                                label = { Text(voice.label) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -322,11 +361,28 @@ fun SettingsScreen(
                 )
                 ToggleRow("Auto-speak responses", "Interruptible speech replies", settings.autoSpeakResponses, onToggleAutoSpeak)
                 Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = onTestVoice,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("test_voice_button")
-                ) {
-                    Text("Test Assistant Voice")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onTestVoice,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("test_voice_button")
+                    ) {
+                        Text("Test Voice")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                                context.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open TTS settings.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("open_tts_settings_button")
+                    ) {
+                        Text("Voice Packs")
+                    }
                 }
             }
         }

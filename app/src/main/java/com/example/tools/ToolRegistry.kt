@@ -35,13 +35,11 @@ class ToolRegistry(
 
     fun buildPromptCatalog(): String = buildString {
         tools.values.forEach { tool ->
-            val params = if (tool.parameters.isEmpty()) {
-                "none"
-            } else {
-                tool.parameters.joinToString(", ") { "${it.name}${if (it.required) "*" else ""} (${it.description})" }
-            }
-            val sensitiveTag = if (tool.isSensitive) " [SENSITIVE: set requiresConfirmation=true]" else ""
-            appendLine("- ${tool.name} [${tool.category.label}]$sensitiveTag: ${tool.description} | params: $params")
+            val params = tool.parameters.joinToString(",") { "${it.name}${if (it.required) "*" else ""}" }
+            val confirm = if (tool.isSensitive) " [CONFIRM]" else ""
+            append("- ${tool.name}")
+            if (params.isNotEmpty()) append("($params)")
+            append("$confirm: ${tool.description.substringBefore('.')}\n")
         }
     }
 

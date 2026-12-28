@@ -136,6 +136,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
     val activeNotifications by jarvisCore.activeNotifications.collectAsStateWithLifecycle()
     val foregroundServiceRunning by jarvisCore.foregroundServiceRunning.collectAsStateWithLifecycle()
     val bengaliVoiceAvailable by jarvisCore.bengaliVoiceAvailable.collectAsStateWithLifecycle()
+    val availableVoices by jarvisCore.availableVoices.collectAsStateWithLifecycle()
+    val activeVoiceLabel by jarvisCore.activeVoiceLabel.collectAsStateWithLifecycle()
     val messages by jarvisCore.messages.collectAsStateWithLifecycle()
     val memories by jarvisCore.memories.collectAsStateWithLifecycle()
     val notes by jarvisCore.notes.collectAsStateWithLifecycle()
@@ -279,6 +281,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                             activeNotifications = activeNotifications,
                             foregroundServiceRunning = foregroundServiceRunning,
                             bengaliVoiceAvailable = bengaliVoiceAvailable,
+                            availableVoices = availableVoices,
+                            activeVoiceLabel = activeVoiceLabel,
                             messages = messages,
                             memories = memories,
                             notes = notes,
@@ -362,6 +366,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                         activeNotifications = activeNotifications,
                         foregroundServiceRunning = foregroundServiceRunning,
                         bengaliVoiceAvailable = bengaliVoiceAvailable,
+                        availableVoices = availableVoices,
+                        activeVoiceLabel = activeVoiceLabel,
                         messages = messages,
                         memories = memories,
                         notes = notes,
@@ -418,6 +424,8 @@ private fun TabContent(
     activeNotifications: List<com.example.services.NotificationDigest>,
     foregroundServiceRunning: Boolean,
     bengaliVoiceAvailable: Boolean,
+    availableVoices: List<com.example.voice.VoiceInfo>,
+    activeVoiceLabel: String,
     messages: List<com.example.data.ConversationMessageEntity>,
     memories: List<com.example.data.MemoryEntity>,
     notes: List<com.example.data.NoteEntity>,
@@ -494,10 +502,13 @@ private fun TabContent(
             permissionStatuses = permissionStatuses,
             foregroundServiceRunning = foregroundServiceRunning,
             bengaliVoiceAvailable = bengaliVoiceAvailable,
+            availableVoices = availableVoices,
+            activeVoiceLabel = activeVoiceLabel,
             onUpdateName = { jarvisCore.updateAssistantName(it) },
             onUpdateWakeWord = { jarvisCore.updateWakeWord(it) },
             onUpdateLanguage = { jarvisCore.updateLanguageMode(it) },
             onUpdateVoiceStyle = { jarvisCore.updateVoiceStyle(it) },
+            onUpdatePreferredVoice = { jarvisCore.updatePreferredVoice(it) },
             onUpdateListeningMode = { jarvisCore.updateListeningMode(it) },
             onUpdatePersonality = { jarvisCore.updatePersonality(it) },
             onUpdateRate = { jarvisCore.updateTtsRate(it) },

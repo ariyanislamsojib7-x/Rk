@@ -27,7 +27,13 @@ class AndroidDeviceController(
     private val appLauncher: AppLauncher
 ) {
 
-    fun collectTelemetry(): DeviceTelemetry {
+    fun collectTelemetry(): DeviceTelemetry =
+        collectBaseTelemetry(installedAppCount = appLauncher.getLaunchableApps().size)
+
+    fun collectQuickTelemetry(cachedAppCount: Int): DeviceTelemetry =
+        collectBaseTelemetry(installedAppCount = cachedAppCount)
+
+    private fun collectBaseTelemetry(installedAppCount: Int): DeviceTelemetry {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -69,7 +75,7 @@ class AndroidDeviceController(
             totalStorageGb = totalStorageGb,
             availableRamGb = availRamGb,
             totalRamGb = totalRamGb,
-            installedAppCount = appLauncher.getLaunchableApps().size,
+            installedAppCount = installedAppCount,
             mediaActive = mediaActive,
             androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         )

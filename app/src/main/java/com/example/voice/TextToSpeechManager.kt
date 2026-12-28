@@ -3,12 +3,22 @@ package com.example.voice
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import com.example.ui.theme.containsBengali
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
+
+data class VoiceInfo(
+    val name: String,
+    val label: String,
+    val localeTag: String,
+    val languageCode: String,
+    val isFemaleHint: Boolean,
+    val isLocal: Boolean
+)
 
 class TextToSpeechManager(context: Context) {
 
@@ -21,16 +31,26 @@ class TextToSpeechManager(context: Context) {
     private val _bengaliVoiceAvailable = MutableStateFlow(false)
     val bengaliVoiceAvailable: StateFlow<Boolean> = _bengaliVoiceAvailable.asStateFlow()
 
+    private val _availableVoices = MutableStateFlow<List<VoiceInfo>>(emptyList())
+    val availableVoices: StateFlow<List<VoiceInfo>> = _availableVoices.asStateFlow()
+
+    private val _activeVoiceLabel = MutableStateFlow("Default system voice")
+    val activeVoiceLabel: StateFlow<String> = _activeVoiceLabel.asStateFlow()
+
     private var onCompleteCallback: (() -> Unit)? = null
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 isReady = true
-                val bnCheck = tts?.isLanguageAvailable(Locale.forLanguageTag("bn-BD")) ?: TextToSpeech.LANG_NOT_SUPPORTED
-                val bnInCheck = tts?.isLanguageAvailable(Locale.forLanguageTag("bn-IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                val engine = tts
+                val bnCheck = engine?.isLanguageAvailable(Locale.forLanguageTag("bn-BD")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                val bnInCheck = engine?.isLanguageAvailable(Locale.forLanguageTag("bn-IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 _bengaliVoiceAvailable.value = bnCheck >= TextToSpeech.LANG_AVAILABLE || bnInCheck >= TextToSpeech.LANG_AVAILABLE
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                if (engine != null) {
+                    refreshInstalledVoices(engine)
+                }
+                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true
                     }
@@ -52,11 +72,49 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
+    private fun refreshInstalledVoices(engine: TextToSpeech) {
+        val raw = runCatching { engine.voices }.getOrNull().orEmpty()
+        val parsed = raw
+            .filter { voice ->
+                val lang = voice.locale?.language.orEmpty()
+                (lang == "bn" || lang == "en") &&
+                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            }
+            .sortedWith(
+                compareByDescending<Voice> { it.locale?.language == "bn" }
+                    .thenByDescending { isFemaleVoiceHint(it.name) }
+                    .thenBy { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+            )
+            .map { voice ->
+                val tag = voice.locale?.toLanguageTag().orEmpty()
+                val female = isFemaleVoiceHint(voice.name)
+                val shortCode = voice.name
+                    .substringAfter("-x-", voice.name)
+                    .replace("-local", "")
+                    .replace("-network", "")
+                    .uppercase()
+                val badge = if (female) "Female" else if (isMaleVoiceHint(voice.name)) "Male" else "Voice"
+                VoiceInfo(
+                    name = voice.name,
+                    label = "$tag • $shortCode ($badge)",
+                    localeTag = tag,
+                    languageCode = voice.locale?.language.orEmpty(),
+                    isFemaleHint = female,
+                    isLocal = !voice.isNetworkConnectionRequired
+                )
+            }
+            .take(12)
+        _availableVoices.value = parsed
+    }
+
     fun speak(
         text: String,
         rate: Float = 0.98f,
         pitch: Float = 1.0f,
         preferBengali: Boolean = false,
+        preferFemale: Boolean = false,
+        preferredVoiceName: String = "",
         onDone: (() -> Unit)? = null
     ) {
         val engine = tts ?: return
@@ -71,18 +129,103 @@ class TextToSpeechManager(context: Context) {
             Locale.US
         }
 
-        if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) {
-            engine.language = locale
+        val chosenVoice = selectBestVoice(engine, locale, preferFemale, preferredVoiceName)
+        var matchedFemale = false
+        if (chosenVoice != null) {
+            runCatching { engine.voice = chosenVoice }
+            matchedFemale = isFemaleVoiceHint(chosenVoice.name)
+            val genderNote = when {
+                matchedFemale -> "Female"
+                isMaleVoiceHint(chosenVoice.name) -> "Male"
+                preferFemale -> "Tuned Female Pitch"
+                else -> "System"
+            }
+            _activeVoiceLabel.value = "${chosenVoice.locale?.toLanguageTag().orEmpty()} • $genderNote"
         } else {
-            engine.language = Locale.US
+            if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = locale
+            } else {
+                engine.language = Locale.US
+            }
+            _activeVoiceLabel.value = if (preferFemale) {
+                "${locale.toLanguageTag()} • Tuned Female Pitch"
+            } else {
+                locale.toLanguageTag()
+            }
+        }
+
+        val adjustedPitch = if (preferFemale && !matchedFemale) {
+            (pitch * 1.12f).coerceIn(0.75f, 1.38f)
+        } else {
+            pitch.coerceIn(0.7f, 1.4f)
         }
         engine.setSpeechRate(rate.coerceIn(0.6f, 1.5f))
-        engine.setPitch(pitch.coerceIn(0.7f, 1.4f))
+        engine.setPitch(adjustedPitch)
 
         onCompleteCallback = onDone
         val utteranceId = UUID.randomUUID().toString()
         _isSpeaking.value = true
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    private fun selectBestVoice(
+        engine: TextToSpeech,
+        targetLocale: Locale,
+        preferFemale: Boolean,
+        preferredVoiceName: String
+    ): Voice? {
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+            .filter { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true }
+        if (voices.isEmpty()) return null
+
+        val targetLang = targetLocale.language
+        if (preferredVoiceName.isNotBlank()) {
+            val manual = voices.firstOrNull {
+                it.name == preferredVoiceName && it.locale?.language == targetLang
+            }
+            if (manual != null) return manual
+        }
+
+        val candidates = voices.filter { it.locale?.language == targetLang }
+        if (candidates.isEmpty()) return null
+
+        return candidates.maxByOrNull { voice ->
+            var score = 0
+            // Prefer exact region match (e.g., bn-BD over bn-IN when requested)
+            if (voice.locale?.country.equals(targetLocale.country, ignoreCase = true)) score += 12
+            // Prefer offline/local voices for instant, zero-latency replies
+            if (!voice.isNetworkConnectionRequired) score += 20
+            // Prefer higher audio synthesis quality
+            score += (voice.quality / 100)
+            if (preferFemale) {
+                if (isFemaleVoiceHint(voice.name)) score += 50
+                if (isMaleVoiceHint(voice.name)) score -= 35
+            }
+            score
+        }
+    }
+
+    private fun isFemaleVoiceHint(voiceName: String): Boolean {
+        val lower = voiceName.lowercase()
+        if (lower.contains("female") || lower.contains("woman") || lower.contains("#female") || lower.contains("-f-")) {
+            return true
+        }
+        // Common Google Speech Services female voice IDs for Bengali & English
+        val knownFemaleTokens = listOf(
+            "-ban-", "-bnf-", "-bna-", "-bnb-",
+            "-sfg-", "-iol-", "-iob-", "-iog-", "-tpd-", "-tpf-"
+        )
+        return knownFemaleTokens.any { token -> lower.contains(token) }
+    }
+
+    private fun isMaleVoiceHint(voiceName: String): Boolean {
+        val lower = voiceName.lowercase()
+        if (lower.contains("female")) return false
+        if (lower.contains("male") || lower.contains("#male") || lower.contains("-m-") || lower.contains("-man-")) {
+            return true
+        }
+        val knownMaleTokens = listOf("-bnd-", "-bnc-", "-bab-", "-bng-", "-iom-", "-tpa-", "-tpc-")
+        return knownMaleTokens.any { token -> lower.contains(token) }
     }
 
     fun stop() {

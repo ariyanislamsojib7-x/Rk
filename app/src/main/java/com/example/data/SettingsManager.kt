@@ -19,10 +19,16 @@ enum class LanguageMode(val label: String, val code: String) {
     ENGLISH("English", "en")
 }
 
-enum class VoiceStyle(val label: String, val defaultRate: Float, val defaultPitch: Float) {
+enum class VoiceStyle(
+    val label: String,
+    val defaultRate: Float,
+    val defaultPitch: Float,
+    val preferFemale: Boolean = false
+) {
     CALM("Calm Companion", 0.96f, 0.96f),
     CRISP("Tactical Crisp", 1.08f, 1.0f),
-    WARM("Warm Natural", 0.92f, 1.04f)
+    WARM("Warm Natural", 0.92f, 1.04f),
+    FEMALE_PRO("Professional Female (মেয়ে কণ্ঠ)", 1.02f, 1.06f, preferFemale = true)
 }
 
 enum class ListeningMode(val label: String, val description: String) {
@@ -42,7 +48,8 @@ data class AssistantSettings(
     val confirmSensitiveActions: Boolean = true,
     val personalityNote: String = "Intelligent, loyal, concise, respectful personal AI companion.",
     val ttsRate: Float = 0.98f,
-    val ttsPitch: Float = 1.0f
+    val ttsPitch: Float = 1.0f,
+    val preferredVoiceName: String = ""
 )
 
 class SettingsManager(private val context: Context) {
@@ -58,6 +65,7 @@ class SettingsManager(private val context: Context) {
         val PERSONALITY = stringPreferencesKey("personality_note")
         val TTS_RATE = floatPreferencesKey("tts_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val PREFERRED_VOICE_NAME = stringPreferencesKey("preferred_voice_name")
     }
 
     val settings: Flow<AssistantSettings> = context.jarvisDataStore.data.map { prefs ->
@@ -79,7 +87,8 @@ class SettingsManager(private val context: Context) {
             personalityNote = prefs[Keys.PERSONALITY]
                 ?: "Intelligent, loyal, concise, respectful personal AI companion.",
             ttsRate = prefs[Keys.TTS_RATE] ?: 0.98f,
-            ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f
+            ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f,
+            preferredVoiceName = prefs[Keys.PREFERRED_VOICE_NAME] ?: ""
         )
     }
 
@@ -131,5 +140,9 @@ class SettingsManager(private val context: Context) {
 
     suspend fun updateTtsPitch(pitch: Float) {
         context.jarvisDataStore.edit { it[Keys.TTS_PITCH] = pitch.coerceIn(0.7f, 1.4f) }
+    }
+
+    suspend fun updatePreferredVoiceName(voiceName: String) {
+        context.jarvisDataStore.edit { it[Keys.PREFERRED_VOICE_NAME] = voiceName.trim() }
     }
 }

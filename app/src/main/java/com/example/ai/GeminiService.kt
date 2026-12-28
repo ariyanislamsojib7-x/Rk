@@ -25,8 +25,9 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "GeminiService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_FAST_TIMEOUT_MS = 10_000L
+private const val PRIMARY_VISION_TIMEOUT_MS = 20_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -46,82 +47,72 @@ class GeminiService {
 
     private val planSchema = Schema.obj(
         properties = mapOf(
-            "spokenReply" to Schema.string(
-                description = "Natural concise spoken response matching the requested or user language (Bengali or English)."
-            ),
-            "displayReply" to Schema.string(
-                description = "Clear response shown in the HUD; explain limitations truthfully if something is restricted by Android."
-            ),
+            "spokenReply" to Schema.string(description = "Short natural spoken reply in user language (bn/en)."),
+            "displayReply" to Schema.string(description = "Concise HUD reply; state Android limits truthfully."),
             "detectedLanguage" to Schema.enumeration(
                 values = listOf("bn", "en", "mixed"),
-                description = "Language detected from the user command."
+                description = "Detected language."
             ),
-            "clarificationNeeded" to Schema.boolean(
-                description = "True if ambiguity exists and you need to ask the user before executing."
-            ),
+            "clarificationNeeded" to Schema.boolean(description = "True if ambiguous and clarification needed."),
             "toolCalls" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "toolName" to Schema.string(description = "Exact tool name from the registered tool list."),
-                        "paramsJson" to Schema.string(description = "JSON object string of parameter key-value pairs for the tool."),
-                        "requiresConfirmation" to Schema.boolean(description = "True for calls, WhatsApp messages, SMS, emails, tapping screen controls, or sensitive actions.")
+                        "toolName" to Schema.string(description = "Registered tool name."),
+                        "paramsJson" to Schema.string(description = "JSON object string of params."),
+                        "requiresConfirmation" to Schema.boolean(description = "True for sensitive actions.")
                     )
                 ),
-                description = "Ordered list of tool calls to execute. Leave empty for pure questions, clarifications, or unsupported actions."
+                description = "Tools to execute; empty if none."
             ),
-            "memorySuggestionCategory" to Schema.string(
-                description = "If the user explicitly shared a lasting preference/alias to remember, provide a short category.",
-                nullable = true
-            ),
-            "memorySuggestionContent" to Schema.string(
-                description = "If the user explicitly asked to remember a preference or alias, provide the concise memory text.",
-                nullable = true
-            )
+            "memorySuggestionCategory" to Schema.string(description = "Short category if saving user preference.", nullable = true),
+            "memorySuggestionContent" to Schema.string(description = "Concise memory text to save.", nullable = true)
         ),
         optionalProperties = listOf("memorySuggestionCategory", "memorySuggestionContent")
     )
 
-    private fun buildPlanConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildPlanConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = planSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = maxTokens
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
     }
 
-    private fun buildTextConfig(level: ThinkingLevel) = generationConfig {
-        maxOutputTokens = 2048
+    private fun buildTextConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
+        maxOutputTokens = maxTokens
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
     }
 
-    private val primaryPlanModel by lazy {
+    // Ultra-fast model for text-only interactive commands (supports ThinkingLevel.MINIMAL).
+    private val fastPlanModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildPlanConfig(ThinkingLevel.LOW)
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL, maxTokens = 1024)
         )
     }
 
-    private val fallbackPlanModel by lazy {
+    // Higher-capacity model for image commands or failover (requires ThinkingLevel.LOW, never MINIMAL).
+    private val heavyPlanModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL)
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildPlanConfig(ThinkingLevel.LOW, maxTokens = 2048)
         )
     }
 
     private val primaryVisionModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildTextConfig(ThinkingLevel.LOW)
+            generationConfig = buildTextConfig(ThinkingLevel.LOW, maxTokens = 2048)
         )
     }
 
     private val fallbackVisionModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildTextConfig(ThinkingLevel.MINIMAL)
+            generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 2048)
         )
     }
 
@@ -142,51 +133,76 @@ class GeminiService {
 
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
+        primaryLabel: String,
         fallback: GenerativeModel,
+        fallbackLabel: String,
+        primaryTimeoutMs: Long,
         block: suspend (GenerativeModel) -> T
     ): T {
+        val startMs = System.currentTimeMillis()
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(primaryTimeoutMs) { block(primary) }.also {
+                Log.d(TAG, "Primary ($primaryLabel) completed in ${System.currentTimeMillis() - startMs}ms")
+            }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary ($primaryLabel) timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient failure; falling back", e)
+            Log.w(TAG, "Primary ($primaryLabel) hit transient failure; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        val fallbackStartMs = System.currentTimeMillis()
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }.also {
+            Log.d(TAG, "Fallback ($fallbackLabel) completed in ${System.currentTimeMillis() - fallbackStartMs}ms")
+        }
     }
 
     suspend fun planCommand(
         systemPrompt: String,
         recentHistory: List<Content>,
         userInput: String,
-        attachedImage: Bitmap? = null
+        attachedImage: Bitmap? = null,
+        onFirstChunk: () -> Unit = {}
     ): AiPlanResponse {
+        val hasImage = attachedImage != null
+        val primary = if (hasImage) heavyPlanModel else fastPlanModel
+        val primaryLabel = if (hasImage) "gemini-4-hydrogen" else "gemini-3.5-flash-lite"
+        val fallback = if (hasImage) fastPlanModel else heavyPlanModel
+        val fallbackLabel = if (hasImage) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
+        val primaryTimeout = if (hasImage) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_FAST_TIMEOUT_MS
+
         val rawJson = runWithFallback(
-            primary = primaryPlanModel,
-            fallback = fallbackPlanModel
+            primary = primary,
+            primaryLabel = primaryLabel,
+            fallback = fallback,
+            fallbackLabel = fallbackLabel,
+            primaryTimeoutMs = primaryTimeout
         ) { model ->
-            val promptParts = buildList {
-                add(content("user") { text(systemPrompt) })
-                add(content("model") { text("Understood. I will respond strictly with the structured JSON plan.") })
-                addAll(recentHistory)
-            }
-            val chat = model.startChat(history = promptParts)
+            val combinedUserPrompt = "$systemPrompt\nUSER:\n$userInput"
             val userContent = content("user") {
                 if (attachedImage != null) {
                     image(attachedImage)
                 }
-                text(userInput)
+                text(combinedUserPrompt)
+            }
+            val flow = if (recentHistory.isEmpty()) {
+                model.generateContentStream(userContent)
+            } else {
+                model.startChat(history = recentHistory).sendMessageStream(userContent)
             }
             val buffer = StringBuilder()
-            chat.sendMessageStream(userContent).collect { chunk ->
+            var sawChunk = false
+            flow.collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
+                    if (!sawChunk) {
+                        sawChunk = true
+                        onFirstChunk()
+                    }
                     buffer.append(delta)
                 }
             }
@@ -215,7 +231,10 @@ class GeminiService {
         }
         return runWithFallback(
             primary = primaryVisionModel,
-            fallback = fallbackVisionModel
+            primaryLabel = "gemini-4-hydrogen",
+            fallback = fallbackVisionModel,
+            fallbackLabel = "gemini-3.5-flash-lite",
+            primaryTimeoutMs = PRIMARY_VISION_TIMEOUT_MS
         ) { model ->
             val input = content("user") {
                 if (image != null) {
