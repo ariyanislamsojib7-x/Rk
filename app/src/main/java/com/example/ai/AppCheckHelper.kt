@@ -24,6 +24,7 @@ data class AppCheckDiagnostics(
     val projectId: String,
     val packageName: String,
     val debugToken: String?,
+    val tokenSource: String,
     val sha1Fingerprint: String?,
     val sha256Fingerprint: String?,
     val initError: String? = null
@@ -43,6 +44,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         val appCheck = FirebaseAppCheck.getInstance()
+        appCheck.setTokenAutoRefreshEnabled(true)
 
         if (BuildConfig.DEBUG) {
             val persistenceKey = FirebaseApp.getInstance().persistenceKey
@@ -52,9 +54,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
 
             // Priority: GitHub Actions BuildConfig secret -> AI Studio launch intent -> existing/generated UUID
-            val debugToken = BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN
-                .takeIf { it.isNotBlank() }
-                ?: intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
+            val debugToken = sanitizeToken(BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN)
+                ?: sanitizeToken(intent?.getStringExtra(DEBUG_TOKEN_EXTRA))
 
             if (!debugToken.isNullOrBlank()) {
                 prefs.edit()
@@ -62,13 +63,16 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .commit()
                 Log.d(TAG, "Debug token configured.")
             } else {
-                val existing = prefs.getString(DEBUG_SECRET_KEY, null)
+                val existing = sanitizeToken(prefs.getString(DEBUG_SECRET_KEY, null))
                 if (existing.isNullOrBlank()) {
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, UUID.randomUUID().toString())
                         .commit()
                     Log.d(TAG, "Generated local App Check debug secret for phone setup.")
                 } else {
+                    if (existing != prefs.getString(DEBUG_SECRET_KEY, null)) {
+                        prefs.edit().putString(DEBUG_SECRET_KEY, existing).commit()
+                    }
                     Log.d(TAG, "Reusing persisted App Check debug secret.")
                 }
             }
@@ -118,22 +122,41 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
 
     val projectId = app?.options?.projectId.orEmpty().ifBlank { "jarvis-ultimate-10f15" }
 
+    val envToken = sanitizeToken(BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN)
+    val tokenSource: String
     val debugToken = if (BuildConfig.DEBUG) {
-        val envToken = BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN.takeIf { it.isNotBlank() }
         if (app != null) {
             val prefs = context.getSharedPreferences(
                 "$DEBUG_STORE_PREFIX${app.persistenceKey}",
                 Context.MODE_PRIVATE
             )
-            prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
-                ?: envToken
-                ?: UUID.randomUUID().toString().also { generated ->
-                    prefs.edit().putString(DEBUG_SECRET_KEY, generated).commit()
+            val stored = sanitizeToken(prefs.getString(DEBUG_SECRET_KEY, null))
+            when {
+                envToken != null && stored == envToken -> {
+                    tokenSource = "GitHub Secret"
+                    envToken
                 }
+                stored != null -> {
+                    tokenSource = "Local Device UUID"
+                    stored
+                }
+                envToken != null -> {
+                    tokenSource = "GitHub Secret"
+                    envToken
+                }
+                else -> {
+                    val generated = UUID.randomUUID().toString()
+                    prefs.edit().putString(DEBUG_SECRET_KEY, generated).commit()
+                    tokenSource = "Local Device UUID"
+                    generated
+                }
+            }
         } else {
+            tokenSource = if (envToken != null) "GitHub Secret" else "None"
             envToken
         }
     } else {
+        tokenSource = "Release (reCAPTCHA)"
         null
     }
 
@@ -143,11 +166,42 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         projectId = projectId,
         packageName = context.packageName,
         debugToken = debugToken,
+        tokenSource = tokenSource,
         sha1Fingerprint = certBytes?.let { digestHex(it, "SHA-1") },
         sha256Fingerprint = certBytes?.let { digestHex(it, "SHA-256") },
         initError = diagError ?: if (app == null) "FirebaseApp is not initialized (check app/google-services.json)." else null
     )
 }
+
+fun verifyAppCheckToken(
+    context: Context,
+    onResult: (ok: Boolean, message: String) -> Unit
+) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        FirebaseAppCheck.getInstance().getAppCheckToken(true)
+            .addOnSuccessListener { result ->
+                val valid = result.token.isNotBlank()
+                if (valid) {
+                    onResult(true, "App Check token verified successfully! Ready to chat.")
+                } else {
+                    onResult(false, "Firebase returned an empty App Check token.")
+                }
+            }
+            .addOnFailureListener { err ->
+                Log.e(TAG, "Live App Check verification failed", err)
+                onResult(false, err.localizedMessage ?: err.javaClass.simpleName)
+            }
+    } catch (e: Exception) {
+        Log.e(TAG, "Live App Check verification threw", e)
+        onResult(false, e.localizedMessage ?: e.javaClass.simpleName)
+    }
+}
+
+private fun sanitizeToken(raw: String?): String? =
+    raw?.trim()?.trim('"', '\'')?.takeIf { it.isNotBlank() }
 
 @Suppress("DEPRECATION")
 private fun readSigningCertBytes(context: Context): ByteArray? = runCatching {

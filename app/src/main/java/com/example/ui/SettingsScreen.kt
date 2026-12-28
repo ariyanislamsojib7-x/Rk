@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ai.getAppCheckDiagnostics
+import com.example.ai.verifyAppCheckToken
 import com.example.core.PermissionStatusItem
 import com.example.data.AssistantSettings
 import com.example.data.LanguageMode
@@ -103,6 +104,8 @@ fun SettingsScreen(
     var nameDraft by remember(settings.assistantName) { mutableStateOf(settings.assistantName) }
     var wakeDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
     var personalityDraft by remember(settings.personalityNote) { mutableStateOf(settings.personalityNote) }
+    var tokenCheckStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var tokenCheckBusy by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -166,7 +169,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(6.dp))
                     if (!diagnostics.debugToken.isNullOrBlank()) {
                         DiagnosticCopyBox(
-                            label = "App Check Debug Token (Copy & Add in Firebase)",
+                            label = "App Check Debug Token (${diagnostics.tokenSource})",
                             value = diagnostics.debugToken,
                             copyTag = "copy_debug_token_button",
                             onCopy = { copyValue("Debug Token", diagnostics.debugToken) }
@@ -205,24 +208,52 @@ fun SettingsScreen(
                         onCopy = { copyValue("SHA-256", diagnostics.sha256Fingerprint) }
                     )
                 }
+                if (tokenCheckStatus != null) {
+                    val (ok, msg) = tokenCheckStatus!!
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (ok) "✓ $msg" else "✕ $msg",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) StatusEmerald else StatusCoral
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(diagnostics.firebaseConsoleUrl)).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                            }
-                            context.startActivity(intent)
-                        }.onFailure {
-                            Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF040812)),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_firebase_console_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Open Firebase App Check Console")
+                    OutlinedButton(
+                        enabled = !tokenCheckBusy,
+                        onClick = {
+                            tokenCheckBusy = true
+                            tokenCheckStatus = null
+                            verifyAppCheckToken(context) { ok, msg ->
+                                tokenCheckBusy = false
+                                tokenCheckStatus = ok to msg
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("verify_appcheck_token_button")
+                    ) {
+                        Text(if (tokenCheckBusy) "Checking…" else "Verify Token")
+                    }
+                    Button(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(diagnostics.firebaseConsoleUrl)).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                                context.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF040812)),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_firebase_console_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Console")
+                    }
                 }
             }
         }
