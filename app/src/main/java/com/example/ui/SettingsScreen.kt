@@ -1,5 +1,11 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,22 +16,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,8 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ai.getAppCheckDiagnostics
 import com.example.core.PermissionStatusItem
 import com.example.data.AssistantSettings
 import com.example.data.LanguageMode
@@ -47,6 +63,7 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCoral
 import com.example.ui.theme.StatusEmerald
+import com.example.ui.theme.adaptiveBodyFont
 
 @Composable
 fun SettingsScreen(
@@ -70,6 +87,15 @@ fun SettingsScreen(
     onOpenSettingsSection: (String) -> Unit,
     onClearAllMemories: () -> Unit
 ) {
+    val context = LocalContext.current
+    val diagnostics = remember(context) { getAppCheckDiagnostics(context) }
+
+    fun copyValue(label: String, value: String) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+
     var nameDraft by remember(settings.assistantName) { mutableStateOf(settings.assistantName) }
     var wakeDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
     var personalityDraft by remember(settings.personalityNote) { mutableStateOf(settings.personalityNote) }
@@ -89,6 +115,95 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Phone-only Firebase App Check Setup Card (fixes GitHub Actions "Permission denied on the service.")
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = StatusAmber.copy(alpha = 0.55f),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(18.dp))
+                        Text("FIREBASE APP CHECK", style = MaterialTheme.typography.labelMedium, color = StatusAmber)
+                    }
+                    StatusBadge(
+                        label = if (diagnostics.isDebugBuild) "DEBUG BUILD" else "RELEASE BUILD",
+                        color = if (diagnostics.isDebugBuild) StatusAmber else StatusEmerald
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (diagnostics.isDebugBuild) {
+                        "পিসি ছাড়াই ফিক্স করুন: নিচের Debug Token কপি করে Firebase Console → App Check → Apps → Manage debug tokens-এ যোগ করুন।"
+                    } else {
+                        "Release APK-এর জন্য নিচের SHA-1 ও SHA-256 কপি করে Firebase Project Settings → Android app-এ যোগ করুন।"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = adaptiveBodyFont("বাংলা")
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(8.dp))
+                DiagnosticCopyBox(
+                    label = "Project ID",
+                    value = diagnostics.projectId,
+                    copyTag = "copy_project_id",
+                    onCopy = { copyValue("Project ID", diagnostics.projectId) }
+                )
+                if (diagnostics.isDebugBuild && !diagnostics.debugToken.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    DiagnosticCopyBox(
+                        label = "App Check Debug Token (Copy & Add in Firebase)",
+                        value = diagnostics.debugToken,
+                        copyTag = "copy_debug_token_button",
+                        onCopy = { copyValue("Debug Token", diagnostics.debugToken) }
+                    )
+                }
+                if (!diagnostics.sha1Fingerprint.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    DiagnosticCopyBox(
+                        label = "APK SHA-1 Fingerprint",
+                        value = diagnostics.sha1Fingerprint,
+                        copyTag = "copy_sha1_button",
+                        onCopy = { copyValue("SHA-1", diagnostics.sha1Fingerprint) }
+                    )
+                }
+                if (!diagnostics.sha256Fingerprint.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    DiagnosticCopyBox(
+                        label = "APK SHA-256 Fingerprint",
+                        value = diagnostics.sha256Fingerprint,
+                        copyTag = "copy_sha256_button",
+                        onCopy = { copyValue("SHA-256", diagnostics.sha256Fingerprint) }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(diagnostics.firebaseConsoleUrl)).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            context.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF040812)),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_firebase_console_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Firebase App Check Console")
+                }
             }
         }
 
@@ -313,6 +428,48 @@ fun SettingsScreen(
                         "• Photos & PDFs use zero-permission Android Photo Picker and Storage Access Framework.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticCopyBox(
+    label: String,
+    value: String,
+    copyTag: String,
+    onCopy: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                SelectionContainer {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.testTag(copyTag)
+            ) {
+                Icon(
+                    Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy $label",
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

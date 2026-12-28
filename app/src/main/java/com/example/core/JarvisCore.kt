@@ -380,7 +380,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Gemini command failed", e)
-                val msg = e.localizedMessage ?: "AI planning failed. Please verify connectivity and try again."
+                val raw = e.localizedMessage ?: "AI planning failed. Please verify connectivity and try again."
+                val lower = raw.lowercase()
+                val msg = if (
+                    lower.contains("permission denied") ||
+                    lower.contains("app check") ||
+                    lower.contains("attestation") ||
+                    lower.contains("403")
+                ) {
+                    "$raw\n\nএটি ফোনের মাইক্রোফোন পারমিশন নয়—Firebase App Check যাচাই ফেইল করেছে। Settings ট্যাবে গিয়ে 'FIREBASE APP CHECK' কার্ড থেকে টোকেন কপি করে Firebase Console-এ যোগ করুন।"
+                } else {
+                    raw
+                }
                 recordError(msg)
             }
         }

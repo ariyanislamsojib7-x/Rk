@@ -2,18 +2,34 @@ package com.example.ai
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import java.security.MessageDigest
+import java.util.UUID
 
 private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+data class AppCheckDiagnostics(
+    val isDebugBuild: Boolean,
+    val projectId: String,
+    val packageName: String,
+    val debugToken: String?,
+    val sha1Fingerprint: String?,
+    val sha256Fingerprint: String?
+) {
+    val firebaseConsoleUrl: String
+        get() = "https://console.firebase.google.com/project/$projectId/appcheck/apps"
+}
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -24,24 +40,32 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         val appCheck = FirebaseAppCheck.getInstance()
 
         if (BuildConfig.DEBUG) {
+            val persistenceKey = FirebaseApp.getInstance().persistenceKey
+            val prefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX$persistenceKey",
+                Context.MODE_PRIVATE
+            )
+
+            // Priority: GitHub Actions BuildConfig secret -> AI Studio launch intent -> existing/generated UUID
             val debugToken = BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN
                 .takeIf { it.isNotBlank() }
-                ?: intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+                ?: intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
 
             if (!debugToken.isNullOrBlank()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
-
                 Log.d(TAG, "Debug token configured.")
             } else {
-                Log.w(TAG, "No debug token supplied; SDK may generate one.")
+                val existing = prefs.getString(DEBUG_SECRET_KEY, null)
+                if (existing.isNullOrBlank()) {
+                    prefs.edit()
+                        .putString(DEBUG_SECRET_KEY, UUID.randomUUID().toString())
+                        .commit()
+                    Log.d(TAG, "Generated local App Check debug secret for phone setup.")
+                } else {
+                    Log.d(TAG, "Reusing persisted App Check debug secret.")
+                }
             }
 
             appCheck.installAppCheckProviderFactory(
@@ -72,3 +96,59 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "App Check initialization failed", e)
     }
 }
+
+fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
+    val app = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        } else {
+            FirebaseApp.getInstance()
+        }
+    }.getOrNull()
+
+    val projectId = app?.options?.projectId.orEmpty().ifBlank { "jarvis-ultimate-10f15" }
+
+    val debugToken = if (BuildConfig.DEBUG && app != null) {
+        val prefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+            Context.MODE_PRIVATE
+        )
+        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+
+    val certBytes = readSigningCertBytes(context)
+    return AppCheckDiagnostics(
+        isDebugBuild = BuildConfig.DEBUG,
+        projectId = projectId,
+        packageName = context.packageName,
+        debugToken = debugToken,
+        sha1Fingerprint = certBytes?.let { digestHex(it, "SHA-1") },
+        sha256Fingerprint = certBytes?.let { digestHex(it, "SHA-256") }
+    )
+}
+
+@Suppress("DEPRECATION")
+private fun readSigningCertBytes(context: Context): ByteArray? = runCatching {
+    val pm = context.packageManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signingInfo = info.signingInfo ?: return null
+        val sig = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners.firstOrNull()
+        } else {
+            signingInfo.signingCertificateHistory.firstOrNull()
+        }
+        sig?.toByteArray()
+    } else {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        info.signatures?.firstOrNull()?.toByteArray()
+    }
+}.getOrNull()
+
+private fun digestHex(bytes: ByteArray, algorithm: String): String =
+    MessageDigest.getInstance(algorithm)
+        .digest(bytes)
+        .joinToString(":") { b -> "%02X".format(b) }
