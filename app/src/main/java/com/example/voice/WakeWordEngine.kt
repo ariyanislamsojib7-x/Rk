@@ -1,0 +1,141 @@
+package com.example.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * On-device wake phrase engine running strictly while the user explicitly enables
+ * the ForegroundAssistantService (with a visible persistent microphone notification).
+ */
+class WakeWordEngine(private val context: Context) {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var active = false
+    private var wakePhrase = "hey jarvis"
+    private var languageTag = "en-US"
+    private var onWakeDetected: ((String) -> Unit)? = null
+
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    fun start(
+        phrase: String,
+        localeTag: String = "en-US",
+        onDetected: (String) -> Unit
+    ) {
+        wakePhrase = phrase.trim().lowercase().ifEmpty { "hey jarvis" }
+        languageTag = localeTag
+        onWakeDetected = onDetected
+        active = true
+        _isRunning.value = true
+        mainHandler.post { listenCycle() }
+    }
+
+    fun updatePhrase(phrase: String) {
+        wakePhrase = phrase.trim().lowercase().ifEmpty { "hey jarvis" }
+    }
+
+    fun stop() {
+        active = false
+        _isRunning.value = false
+        onWakeDetected = null
+        mainHandler.post { destroyRecognizer() }
+    }
+
+    private fun listenCycle() {
+        if (!active) return
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            stop()
+            return
+        }
+
+        destroyRecognizer()
+        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer = sr
+
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+
+            override fun onError(error: Int) {
+                if (active) {
+                    val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2000L else 1200L
+                    mainHandler.postDelayed({ listenCycle() }, delayMs)
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val matched = candidates.firstOrNull { matchesWakePhrase(it) }
+                if (matched != null) {
+                    onWakeDetected?.invoke(matched)
+                    if (active) {
+                        mainHandler.postDelayed({ listenCycle() }, 2500L)
+                    }
+                } else if (active) {
+                    mainHandler.postDelayed({ listenCycle() }, 600L)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val matched = candidates.firstOrNull { matchesWakePhrase(it) }
+                if (matched != null) {
+                    onWakeDetected?.invoke(matched)
+                    destroyRecognizer()
+                    if (active) {
+                        mainHandler.postDelayed({ listenCycle() }, 2500L)
+                    }
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+        runCatching { sr.startListening(intent) }
+    }
+
+    private fun matchesWakePhrase(heard: String): Boolean {
+        val h = heard.lowercase()
+        val variants = buildSet {
+            add(wakePhrase)
+            // Common English + Bengali phonetic variants for default Jarvis phrase
+            if (wakePhrase.contains("jarvis")) {
+                add("hey jarvis")
+                add("hi jarvis")
+                add("ok jarvis")
+                add("jarvis")
+                add("জার্ভিস")
+                add("হেই জার্ভিস")
+            }
+        }
+        return variants.any { v -> v.isNotBlank() && h.contains(v) }
+    }
+
+    private fun destroyRecognizer() {
+        runCatching {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        }
+        recognizer = null
+    }
+}

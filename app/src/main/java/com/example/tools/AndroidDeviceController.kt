@@ -1,0 +1,336 @@
+package com.example.tools
+
+import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
+import java.net.URLEncoder
+
+class AndroidDeviceController(
+    private val context: Context,
+    private val appLauncher: AppLauncher
+) {
+
+    fun collectTelemetry(): DeviceTelemetry {
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val networkType = when {
+            caps == null -> "Offline"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "Connected"
+        }
+
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val availStorageGb = stat.availableBytes / (1024f * 1024f * 1024f)
+        val totalStorageGb = stat.totalBytes / (1024f * 1024f * 1024f)
+
+        val am = context.getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val availRamGb = memInfo.availMem / (1024f * 1024f * 1024f)
+        val totalRamGb = memInfo.totalMem / (1024f * 1024f * 1024f)
+
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        val mediaActive = audioManager?.isMusicActive == true
+
+        return DeviceTelemetry(
+            batteryPercent = batteryPct,
+            isCharging = isCharging,
+            batteryTempC = tempTenths / 10f,
+            networkType = networkType,
+            availableStorageGb = availStorageGb,
+            totalStorageGb = totalStorageGb,
+            availableRamGb = availRamGb,
+            totalRamGb = totalRamGb,
+            installedAppCount = appLauncher.getLaunchableApps().size,
+            mediaActive = mediaActive,
+            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        )
+    }
+
+    fun openCamera(mode: String = "photo", facing: String = "rear"): ToolExecutionResult {
+        val intent = if (mode.lowercase().contains("video")) {
+            Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA)
+        } else {
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        }.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            if (facing.lowercase().contains("front") || facing.lowercase().contains("selfie")) {
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            }
+        }
+        return startIntent(
+            intent,
+            toolName = "open_camera",
+            successMsg = "Opened the $facing camera in $mode mode."
+        )
+    }
+
+    fun openGallery(): ToolExecutionResult {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            type = "image/*"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(intent, "open_gallery", "Opened the gallery app.")
+    }
+
+    fun controlMedia(action: String): ToolExecutionResult {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+            ?: return ToolExecutionResult("media_control", ExecutionStatus.FAILED, "AudioManager unavailable.")
+        val keyCode = when (action.lowercase()) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause", "stop" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "toggle", "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next", "skip" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous", "prev", "back" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        return try {
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            ToolExecutionResult(
+                toolName = "media_control",
+                status = ExecutionStatus.SUCCESS,
+                message = "Sent media \"$action\" command to active media session."
+            )
+        } catch (e: Exception) {
+            ToolExecutionResult(
+                toolName = "media_control",
+                status = ExecutionStatus.FAILED,
+                message = "Media control failed: ${e.localizedMessage ?: "no active player"}"
+            )
+        }
+    }
+
+    fun searchGoogle(query: String): ToolExecutionResult {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/search?q=$encoded")
+        ).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(intent, "search_google", "Opened Google search for \"$query\".")
+    }
+
+    fun openWebsite(rawUrl: String): ToolExecutionResult {
+        val url = rawUrl.trim().let {
+            if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
+        }
+        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        if (parsed == null || (scheme != "https" && scheme != "http")) {
+            return ToolExecutionResult(
+                toolName = "open_website",
+                status = ExecutionStatus.FAILED,
+                message = "Only http/https websites can be opened safely."
+            )
+        }
+        val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(intent, "open_website", "Opened $url.")
+    }
+
+    fun shareText(text: String, title: String = "Share via"): ToolExecutionResult {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, title).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(chooser, "share_text", "Opened the Android share sheet.")
+    }
+
+    fun openDialer(phoneNumber: String): ToolExecutionResult {
+        val cleaned = phoneNumber.replace(Regex("[^+0-9]"), "")
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned")).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(intent, "open_dialer", "Opened phone dialer for $cleaned.")
+    }
+
+    fun placeCallConfirmed(phoneNumber: String): ToolExecutionResult {
+        val cleaned = phoneNumber.replace(Regex("[^+0-9]"), "")
+        if (cleaned.isEmpty()) {
+            return ToolExecutionResult("call_phone", ExecutionStatus.FAILED, "Missing phone number.")
+        }
+        val hasCallPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        return if (hasCallPermission) {
+            val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$cleaned")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            startIntent(intent, "call_phone", "Placing call to $cleaned.")
+        } else {
+            openDialer(cleaned).copy(
+                message = "CALL_PHONE permission is not granted, so I opened the dialer with $cleaned ready.",
+                requiredPermission = Manifest.permission.CALL_PHONE
+            )
+        }
+    }
+
+    fun openSms(phoneNumber: String, body: String): ToolExecutionResult {
+        val cleaned = phoneNumber.replace(Regex("[^+0-9]"), "")
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$cleaned")).apply {
+            putExtra("sms_body", body)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(
+            intent,
+            "prepare_sms",
+            "Opened SMS composer with your draft message ready for review."
+        )
+    }
+
+    fun openEmail(to: String, subject: String, body: String): ToolExecutionResult {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(to)}")).apply {
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(
+            intent,
+            "prepare_email",
+            "Opened email composer with your draft ready to review and send."
+        )
+    }
+
+    fun openSettingsScreen(section: String): ToolExecutionResult {
+        val action = when (section.lowercase()) {
+            "wifi", "wi-fi", "internet" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "volume", "audio" -> Settings.ACTION_SOUND_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "notification", "notifications", "notification_listener" ->
+                "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+            "permissions", "app_info", "app" -> {
+                val appIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                return startIntent(appIntent, "open_settings", "Opened Jarvis app permission settings.")
+            }
+            "airplane", "flight" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        val intent = Intent(action).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        val note = if (section.lowercase() in listOf("wifi", "wi-fi", "bluetooth", "airplane")) {
+            "Android restricts silent toggling of $section, so I opened official $section settings."
+        } else {
+            "Opened Android $section settings."
+        }
+        return startIntent(intent, "open_settings", note)
+    }
+
+    fun createAlarm(hour: Int, minute: Int, label: String): ToolExecutionResult {
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, safeHour)
+            putExtra(AlarmClock.EXTRA_MINUTES, safeMinute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Jarvis Alarm" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(
+            intent,
+            "create_alarm",
+            "Prepared alarm for %02d:%02d (%s).".format(safeHour, safeMinute, label.ifBlank { "Jarvis Alarm" })
+        )
+    }
+
+    fun createTimer(seconds: Int, label: String): ToolExecutionResult {
+        val safeSeconds = seconds.coerceIn(1, 86400)
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, safeSeconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Jarvis Timer" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(
+            intent,
+            "create_timer",
+            "Prepared timer for ${safeSeconds}s (${label.ifBlank { "Jarvis Timer" }})."
+        )
+    }
+
+    fun createCalendarEvent(title: String, description: String, startMillis: Long?): ToolExecutionResult {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title.ifBlank { "Reminder" })
+            putExtra(CalendarContract.Events.DESCRIPTION, description)
+            if (startMillis != null && startMillis > 0L) {
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMillis + 3_600_000L)
+            }
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(
+            intent,
+            "create_calendar_event",
+            "Opened calendar to save event \"$title\"."
+        )
+    }
+
+    fun openCalculator(): ToolExecutionResult {
+        val calcIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_APP_CALCULATOR)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return startIntent(calcIntent, "open_calculator", "Opened the Calculator app.")
+    }
+
+    private fun startIntent(intent: Intent, toolName: String, successMsg: String): ToolExecutionResult {
+        return try {
+            context.startActivity(intent)
+            ToolExecutionResult(
+                toolName = toolName,
+                status = ExecutionStatus.OPENED,
+                message = successMsg
+            )
+        } catch (e: Exception) {
+            ToolExecutionResult(
+                toolName = toolName,
+                status = ExecutionStatus.FAILED,
+                message = "Could not complete $toolName: ${e.localizedMessage ?: "No compatible app found."}"
+            )
+        }
+    }
+}

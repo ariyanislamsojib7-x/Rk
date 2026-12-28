@@ -1,0 +1,80 @@
+package com.example.services
+
+import android.app.Notification
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class NotificationDigest(
+    val key: String,
+    val appPackage: String,
+    val title: String,
+    val preview: String,
+    val timestamp: Long
+)
+
+/**
+ * Optional read-only Notification Listener active only when the user explicitly enables it
+ * inside Android System Settings > Notification access. Filters out sensitive OTP messages.
+ */
+class JarvisNotificationListenerService : NotificationListenerService() {
+
+    private val sensitiveTokens = listOf("otp", "verification code", "passcode", "one-time", "pin ")
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _isConnected.value = true
+        refreshNotifications()
+    }
+
+    override fun onListenerDisconnected() {
+        _isConnected.value = false
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        refreshNotifications()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        refreshNotifications()
+    }
+
+    private fun refreshNotifications() {
+        val current = runCatching { activeNotifications }.getOrNull() ?: return
+        val items = current
+            .filter { it.packageName != packageName && !it.isOngoing }
+            .mapNotNull { sbn ->
+                val extras = sbn.notification.extras
+                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                val combined = "$title $text".lowercase()
+                if (title.isEmpty() && text.isEmpty()) return@mapNotNull null
+                val safeText = if (sensitiveTokens.any { combined.contains(it) }) {
+                    "[Sensitive code hidden for privacy]"
+                } else {
+                    text.take(120)
+                }
+                NotificationDigest(
+                    key = sbn.key,
+                    appPackage = sbn.packageName.substringAfterLast('.'),
+                    title = title.ifEmpty { "Notification" },
+                    preview = safeText,
+                    timestamp = sbn.postTime
+                )
+            }
+            .sortedByDescending { it.timestamp }
+            .take(10)
+        _activeDigest.value = items
+    }
+
+    companion object {
+        private val _isConnected = MutableStateFlow(false)
+        val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        private val _activeDigest = MutableStateFlow<List<NotificationDigest>>(emptyList())
+        val activeDigest: StateFlow<List<NotificationDigest>> = _activeDigest.asStateFlow()
+    }
+}

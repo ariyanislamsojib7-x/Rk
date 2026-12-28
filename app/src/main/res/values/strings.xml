@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Jarvis Ultimate</string>
+    <string name="accessibility_service_label">Jarvis Screen &amp; Control Assistant</string>
+    <string name="accessibility_service_description">Optional user-authorized screen reading and navigation helper for Jarvis Ultimate. Reads visible text and taps authorized controls only when you ask. Never bypasses passwords, OTPs, CAPTCHAs, or payments.</string>
+    <string name="notification_listener_label">Jarvis Notification Reader</string>
+    <string name="fgs_channel_name">Jarvis Active Listening</string>
+    <string name="fgs_channel_description">Persistent indicator shown whenever Jarvis background wake-word listening is explicitly enabled.</string>
+    <string name="fgs_notification_title">%1$s is listening</string>
+    <string name="fgs_notification_text">Wake word: \"%1$s\" • Tap to open or stop</string>
+    <string name="fgs_action_stop">Stop Listening</string>
+    <string name="nav_core">Core</string>
+    <string name="nav_history">History</string>
+    <string name="nav_tools">Controls</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_speak">Speak command</string>
+    <string name="action_stop_speaking">Stop speaking</string>
+    <string name="action_send">Send command</string>
+    <string name="action_screen">Inspect screen</string>
+    <string name="action_attach">Attach photo or PDF</string>
+    <string name="input_placeholder">Ask in বাংলা or English…</string>
+    <string name="confirm_action_title">Confirm Action</string>
+    <string name="confirm_action_approve">Approve</string>
+    <string name="confirm_action_cancel">Cancel</string>
+</resources>

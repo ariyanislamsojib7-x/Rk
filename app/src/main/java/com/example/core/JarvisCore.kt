@@ -1,0 +1,791 @@
+package com.example.core
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.accessibility.AccessibilityController
+import com.example.accessibility.ScreenUnderstanding
+import com.example.ai.GeminiService
+import com.example.data.AssistantSettings
+import com.example.data.ConversationMessageEntity
+import com.example.data.JarvisDatabase
+import com.example.data.LanguageMode
+import com.example.data.MemoryEntity
+import com.example.data.MemoryManager
+import com.example.data.NoteEntity
+import com.example.data.SettingsManager
+import com.example.services.ForegroundAssistantService
+import com.example.services.JarvisNotificationListenerService
+import com.example.services.NotificationDigest
+import com.example.tools.AndroidDeviceController
+import com.example.tools.AppLauncher
+import com.example.tools.AttachedMedia
+import com.example.tools.AssistantPhase
+import com.example.tools.ContactCandidate
+import com.example.tools.ContactManager
+import com.example.tools.DeviceTelemetry
+import com.example.tools.ExecutionStatus
+import com.example.tools.InstalledAppInfo
+import com.example.tools.MemorySuggestion
+import com.example.tools.PendingConfirmation
+import com.example.tools.PlannedToolCall
+import com.example.tools.ToolExecutionResult
+import com.example.tools.ToolRegistry
+import com.example.tools.WhatsAppController
+import com.example.tools.YouTubeController
+import com.example.ui.theme.containsBengali
+import com.example.voice.TextToSpeechManager
+import com.example.voice.VoiceRecognitionService
+import com.google.firebase.ai.type.content
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "JarvisCore"
+
+sealed interface SystemEvent {
+    data class RequestRuntimePermission(val permission: String) : SystemEvent
+    data object LaunchPhotoPicker : SystemEvent
+    data class LaunchDocumentPicker(val mimeType: String) : SystemEvent
+    data class ShowToast(val message: String) : SystemEvent
+}
+
+class JarvisCore(application: Application) : AndroidViewModel(application) {
+
+    private val appContext: Context = application.applicationContext
+    private val database = JarvisDatabase.getInstance(appContext)
+    private val conversationDao = database.conversationDao()
+    private val noteDao = database.noteDao()
+
+    val settingsManager = SettingsManager(appContext)
+    val memoryManager = MemoryManager(database.memoryDao())
+    val permissionManager = PermissionManager(appContext)
+    val appLauncher = AppLauncher(appContext)
+    val contactManager = ContactManager(appContext)
+    val whatsAppController = WhatsAppController(appContext)
+    val youTubeController = YouTubeController(appContext)
+    val deviceController = AndroidDeviceController(appContext, appLauncher)
+    val accessibilityController = AccessibilityController(appContext)
+    val geminiService = GeminiService()
+    val screenUnderstanding = ScreenUnderstanding(accessibilityController, geminiService)
+    val voiceService = VoiceRecognitionService(appContext)
+    val ttsManager = TextToSpeechManager(appContext)
+
+    private val _systemEvents = MutableSharedFlow<SystemEvent>(extraBufferCapacity = 8)
+    val systemEvents: SharedFlow<SystemEvent> = _systemEvents.asSharedFlow()
+
+    val toolRegistry = ToolRegistry(
+        appLauncher = appLauncher,
+        contactManager = contactManager,
+        whatsAppController = whatsAppController,
+        youTubeController = youTubeController,
+        deviceController = deviceController,
+        accessibilityController = accessibilityController,
+        memoryManager = memoryManager,
+        noteDao = noteDao,
+        onRequestScreenInspect = { question -> performScreenInspectForTool(question) },
+        onRequestFilePicker = { mime ->
+            _systemEvents.tryEmit(SystemEvent.LaunchDocumentPicker(mime))
+            ToolExecutionResult(
+                toolName = "open_file_picker",
+                status = ExecutionStatus.OPENED,
+                message = "Opened the document picker for $mime files."
+            )
+        },
+        onRequestPhotoPicker = {
+            _systemEvents.tryEmit(SystemEvent.LaunchPhotoPicker)
+            ToolExecutionResult(
+                toolName = "pick_photo",
+                status = ExecutionStatus.OPENED,
+                message = "Opened the zero-permission Android Photo Picker."
+            )
+        }
+    )
+
+    private val taskPlanner = TaskPlanner(toolRegistry)
+
+    // Reactive persistent streams
+    val settings: StateFlow<AssistantSettings> = settingsManager.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantSettings())
+
+    val messages: StateFlow<List<ConversationMessageEntity>> = conversationDao.observeMessages()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val memories: StateFlow<List<MemoryEntity>> = memoryManager.memories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<NoteEntity>> = noteDao.observeNotes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val accessibilityConnected: StateFlow<Boolean> = accessibilityController.isConnected
+    val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
+    val activeNotifications: StateFlow<List<NotificationDigest>> = JarvisNotificationListenerService.activeDigest
+    val foregroundServiceRunning: StateFlow<Boolean> = ForegroundAssistantService.isServiceRunning
+    val voiceAmplitude: StateFlow<Float> = voiceService.rmsLevel
+    val partialTranscript: StateFlow<String> = voiceService.partialText
+    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
+    val bengaliVoiceAvailable: StateFlow<Boolean> = ttsManager.bengaliVoiceAvailable
+
+    // Dynamic UI state
+    private val _phase = MutableStateFlow(AssistantPhase.IDLE)
+    val phase: StateFlow<AssistantPhase> = _phase.asStateFlow()
+
+    private val _activeStatusLine = MutableStateFlow("Ready for your command")
+    val activeStatusLine: StateFlow<String> = _activeStatusLine.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _lastToolTrace = MutableStateFlow<List<ToolExecutionResult>>(emptyList())
+    val lastToolTrace: StateFlow<List<ToolExecutionResult>> = _lastToolTrace.asStateFlow()
+
+    private val _pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
+    val pendingConfirmation: StateFlow<PendingConfirmation?> = _pendingConfirmation.asStateFlow()
+
+    private val _pendingMemorySuggestion = MutableStateFlow<MemorySuggestion?>(null)
+    val pendingMemorySuggestion: StateFlow<MemorySuggestion?> = _pendingMemorySuggestion.asStateFlow()
+
+    private val _attachedMedia = MutableStateFlow<AttachedMedia?>(null)
+    val attachedMedia: StateFlow<AttachedMedia?> = _attachedMedia.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(deviceController.collectTelemetry())
+    val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    private val _permissionStatuses = MutableStateFlow(permissionManager.getAllStatuses())
+    val permissionStatuses: StateFlow<List<PermissionStatusItem>> = _permissionStatuses.asStateFlow()
+
+    private val _contactSearchResults = MutableStateFlow<List<ContactCandidate>>(emptyList())
+    val contactSearchResults: StateFlow<List<ContactCandidate>> = _contactSearchResults.asStateFlow()
+
+    init {
+        refreshSystemSnapshot()
+        viewModelScope.launch {
+            ForegroundAssistantService.wakeTriggers.collect { heard ->
+                _activeStatusLine.value = "Wake word detected: \"$heard\""
+                startVoiceCommand()
+            }
+        }
+    }
+
+    fun refreshSystemSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val freshTelemetry = runCatching { deviceController.collectTelemetry() }.getOrNull()
+            val apps = runCatching { appLauncher.getLaunchableApps() }.getOrDefault(emptyList())
+            val perms = permissionManager.getAllStatuses()
+            withContext(Dispatchers.Main) {
+                freshTelemetry?.let { _telemetry.value = it }
+                _installedApps.value = apps
+                _permissionStatuses.value = perms
+            }
+        }
+    }
+
+    fun setAttachedMedia(media: AttachedMedia?) {
+        _attachedMedia.value = media
+    }
+
+    fun clearError() {
+        _lastError.value = null
+        if (_phase.value == AssistantPhase.ERROR) {
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = "Ready for your command"
+        }
+    }
+
+    fun interruptSpeech() {
+        ttsManager.stop()
+        if (_phase.value == AssistantPhase.SPEAKING) {
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = "Speech stopped"
+        }
+    }
+
+    fun startVoiceCommand() {
+        if (!permissionManager.hasMicrophone()) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
+            _activeStatusLine.value = "Grant Microphone permission to speak"
+            return
+        }
+        interruptSpeech()
+        _lastError.value = null
+        val localeTag = when (settings.value.languageMode) {
+            LanguageMode.BENGALI -> "bn-BD"
+            LanguageMode.ENGLISH -> "en-US"
+            LanguageMode.AUTO -> "bn-BD"
+        }
+        _phase.value = AssistantPhase.LISTENING
+        _activeStatusLine.value = "Listening ($localeTag)…"
+        voiceService.startListening(
+            languageTag = localeTag,
+            onFinalResult = { spokenText ->
+                _phase.value = AssistantPhase.IDLE
+                submitCommand(spokenText)
+            },
+            onError = { message ->
+                _phase.value = AssistantPhase.ERROR
+                _lastError.value = message
+                _activeStatusLine.value = message
+            }
+        )
+    }
+
+    fun stopVoiceCommand() {
+        voiceService.stopListening()
+        if (_phase.value == AssistantPhase.LISTENING) {
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = "Ready"
+        }
+    }
+
+    fun submitCommand(rawInput: String) {
+        val text = rawInput.trim()
+        val media = _attachedMedia.value
+        if (text.isEmpty() && media?.bitmap == null) return
+
+        interruptSpeech()
+        _lastError.value = null
+        _lastToolTrace.value = emptyList()
+
+        val displayPrompt = text.ifEmpty { "Please analyze this attached image (${media?.label.orEmpty()})." }
+
+        viewModelScope.launch {
+            _phase.value = AssistantPhase.THINKING
+            _activeStatusLine.value = "Analyzing request with Gemini…"
+
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "user",
+                    text = displayPrompt,
+                    language = if (containsBengali(displayPrompt)) "bn" else "en"
+                )
+            )
+
+            val currentSettings = settings.value
+            val approvedMemories = memoryManager.getApprovedSnapshot()
+            val freshTelemetry = withContext(Dispatchers.IO) { deviceController.collectTelemetry() }
+            _telemetry.value = freshTelemetry
+
+            val recentDb = conversationDao.getRecentMessages(10).reversed().dropLast(1)
+            val historyContents = recentDb.map { msg ->
+                content(if (msg.role == "user") "user" else "model") { text(msg.text) }
+            }
+
+            val sysPrompt = taskPlanner.buildSystemPrompt(
+                settings = currentSettings,
+                memories = approvedMemories,
+                telemetry = freshTelemetry,
+                accessibilityConnected = accessibilityConnected.value,
+                hasContactsPermission = permissionManager.hasContacts(),
+                hasCallPermission = permissionManager.hasCallPhone(),
+                hasAttachedImage = media?.bitmap != null
+            )
+
+            try {
+                val plan = geminiService.planCommand(
+                    systemPrompt = sysPrompt,
+                    recentHistory = historyContents,
+                    userInput = displayPrompt,
+                    attachedImage = media?.bitmap
+                )
+                _attachedMedia.value = null
+
+                if (plan.memorySuggestion != null) {
+                    _pendingMemorySuggestion.value = plan.memorySuggestion
+                }
+
+                val executionResults = mutableListOf<ToolExecutionResult>()
+                var pausedForConfirm = false
+
+                if (!plan.clarificationNeeded && plan.toolCalls.isNotEmpty()) {
+                    _phase.value = AssistantPhase.EXECUTING
+                    for (call in plan.toolCalls) {
+                        val outcome = handlePlannedToolCall(call, currentSettings)
+                        if (outcome == null) {
+                            pausedForConfirm = true
+                            break
+                        } else {
+                            executionResults.add(outcome)
+                        }
+                    }
+                    _lastToolTrace.value = executionResults
+                }
+
+                val finalReply = buildString {
+                    append(plan.displayReply)
+                    if (executionResults.isNotEmpty()) {
+                        append("\n")
+                        executionResults.forEach { res ->
+                            val icon = when (res.status) {
+                                ExecutionStatus.SUCCESS -> "✓"
+                                ExecutionStatus.OPENED -> "↗"
+                                ExecutionStatus.NEEDS_PERMISSION -> "⚠"
+                                else -> "✕"
+                            }
+                            append("\n$icon ${res.message}")
+                        }
+                    }
+                }.trim()
+
+                val summaryTag = executionResults.joinToString(" • ") { it.toolName }.ifBlank { null }
+                val overallStatus = when {
+                    pausedForConfirm -> "AWAITING"
+                    executionResults.any { it.status == ExecutionStatus.FAILED } -> "FAILED"
+                    executionResults.any { it.status == ExecutionStatus.OPENED } -> "OPENED"
+                    executionResults.isNotEmpty() -> "SUCCESS"
+                    else -> null
+                }
+
+                conversationDao.insert(
+                    ConversationMessageEntity(
+                        role = "assistant",
+                        text = finalReply,
+                        language = plan.detectedLanguage,
+                        toolSummary = summaryTag,
+                        executionStatus = overallStatus
+                    )
+                )
+
+                if (pausedForConfirm) {
+                    _phase.value = AssistantPhase.AWAITING_CONFIRMATION
+                    _activeStatusLine.value = "Awaiting your confirmation"
+                } else {
+                    _activeStatusLine.value = "Completed"
+                    speakIfEnabled(
+                        text = plan.spokenReply.ifBlank { finalReply },
+                        languageHint = plan.detectedLanguage,
+                        autoListenAfter = currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Gemini command timed out", e)
+                val msg = "Request timed out after fallback attempt. Please check your connection and try again."
+                recordError(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini command failed", e)
+                val msg = e.localizedMessage ?: "AI planning failed. Please verify connectivity and try again."
+                recordError(msg)
+            }
+        }
+    }
+
+    private suspend fun handlePlannedToolCall(
+        call: PlannedToolCall,
+        currentSettings: AssistantSettings
+    ): ToolExecutionResult? {
+        val tool = toolRegistry.getTool(call.toolName)
+            ?: return ToolExecutionResult(
+                toolName = call.toolName,
+                status = ExecutionStatus.UNSUPPORTED,
+                message = "Tool \"${call.toolName}\" is not supported on this device."
+            )
+
+        // Safe resolution & confirmation gate for communication actions
+        if (call.toolName == "prepare_whatsapp" || call.toolName == "call_phone") {
+            return prepareCommunicationConfirmation(call, currentSettings)
+        }
+
+        // Gate other sensitive tools behind explicit confirmation when enabled
+        if (currentSettings.confirmSensitiveActions && (tool.isSensitive || call.requiresConfirmation)) {
+            _pendingConfirmation.value = PendingConfirmation(
+                title = "Confirm ${tool.name.replace('_', ' ').replaceFirstChar { it.uppercase() }}",
+                summary = buildString {
+                    appendLine(tool.description)
+                    call.parameters.forEach { (k, v) ->
+                        if (v.isNotBlank()) appendLine("$k: $v")
+                    }
+                }.trim(),
+                warningNote = "Jarvis asks confirmation before sensitive operations.",
+                actionType = call.toolName,
+                toolCall = call
+            )
+            return null
+        }
+
+        val result = tool.execute(call.parameters)
+        if (result.status == ExecutionStatus.NEEDS_PERMISSION && result.requiredPermission != null) {
+            if (result.requiredPermission == "ACCESSIBILITY_SERVICE") {
+                accessibilityController.openAccessibilitySettings()
+            } else {
+                _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(result.requiredPermission))
+            }
+        }
+        return result
+    }
+
+    private fun prepareCommunicationConfirmation(
+        call: PlannedToolCall,
+        currentSettings: AssistantSettings
+    ): ToolExecutionResult? {
+        val recipientQuery = call.parameters["recipient"].orEmpty().trim()
+        val providedPhone = call.parameters["phone"].orEmpty().trim()
+        val messageBody = call.parameters["message"].orEmpty().trim()
+
+        val candidates = if (providedPhone.isNotBlank()) {
+            listOf(ContactCandidate("direct", recipientQuery.ifBlank { providedPhone }, providedPhone))
+        } else if (permissionManager.hasContacts() && recipientQuery.isNotBlank()) {
+            contactManager.findContacts(recipientQuery)
+        } else {
+            emptyList()
+        }
+
+        if (call.toolName == "call_phone" && !permissionManager.hasContacts() && providedPhone.isBlank() && recipientQuery.any { !it.isDigit() }) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.READ_CONTACTS))
+            return ToolExecutionResult(
+                toolName = "call_phone",
+                status = ExecutionStatus.NEEDS_PERMISSION,
+                message = "Contacts permission is needed to find \"$recipientQuery\"'s number.",
+                requiredPermission = android.Manifest.permission.READ_CONTACTS
+            )
+        }
+
+        if (candidates.size > 1) {
+            _pendingConfirmation.value = PendingConfirmation(
+                title = "Select Recipient",
+                summary = "Multiple contacts matched \"$recipientQuery\". Choose the right person:",
+                warningNote = if (call.toolName == "prepare_whatsapp") {
+                    "Message will open inside WhatsApp for review—never auto-sent."
+                } else {
+                    "Call will start only after you select and confirm."
+                },
+                actionType = call.toolName,
+                recipientName = recipientQuery,
+                messageBody = messageBody,
+                toolCall = call,
+                disambiguationOptions = candidates
+            )
+            return null
+        }
+
+        val chosen = candidates.firstOrNull()
+        if (call.toolName == "prepare_whatsapp") {
+            val confirmTitle = "Review WhatsApp Message"
+            val summary = buildString {
+                appendLine("To: ${chosen?.name ?: recipientQuery.ifBlank { "Choose in WhatsApp" }}")
+                if (chosen != null) appendLine("Phone: ${chosen.phoneNumber}")
+                appendLine("Message: $messageBody")
+            }.trim()
+            val updatedCall = call.copy(
+                parameters = call.parameters + mapOf(
+                    "recipient" to (chosen?.name ?: recipientQuery),
+                    "phone" to (chosen?.phoneNumber ?: providedPhone)
+                )
+            )
+            _pendingConfirmation.value = PendingConfirmation(
+                title = confirmTitle,
+                summary = summary,
+                warningNote = "Opens WhatsApp with this draft ready. You must review and tap Send yourself.",
+                actionType = "prepare_whatsapp",
+                recipientName = chosen?.name ?: recipientQuery,
+                recipientPhone = chosen?.phoneNumber ?: providedPhone,
+                messageBody = messageBody,
+                toolCall = updatedCall
+            )
+            return null
+        }
+
+        // call_phone
+        if (chosen == null) {
+            return ToolExecutionResult(
+                toolName = "call_phone",
+                status = ExecutionStatus.FAILED,
+                message = "I could not find a phone number for \"$recipientQuery\"."
+            )
+        }
+        val updatedCall = call.copy(
+            parameters = call.parameters + mapOf("phone" to chosen.phoneNumber, "recipient" to chosen.name)
+        )
+        return if (!currentSettings.confirmSensitiveActions && permissionManager.hasCallPhone()) {
+            deviceController.placeCallConfirmed(chosen.phoneNumber)
+        } else {
+            _pendingConfirmation.value = PendingConfirmation(
+                title = "Confirm Phone Call",
+                summary = "Call ${chosen.name}?\nNumber: ${chosen.phoneNumber}",
+                warningNote = if (permissionManager.hasCallPhone()) {
+                    "Tap Approve to place the call."
+                } else {
+                    "CALL_PHONE permission is off, so approving will open the Dialer safely."
+                },
+                actionType = "call_phone",
+                recipientName = chosen.name,
+                recipientPhone = chosen.phoneNumber,
+                toolCall = updatedCall
+            )
+            null
+        }
+    }
+
+    fun approvePendingConfirmation(selectedContact: ContactCandidate? = null) {
+        val pending = _pendingConfirmation.value ?: return
+        _pendingConfirmation.value = null
+
+        viewModelScope.launch {
+            _phase.value = AssistantPhase.EXECUTING
+            val tool = toolRegistry.getTool(pending.toolCall.toolName)
+            val resolvedParams = pending.toolCall.parameters.toMutableMap()
+            if (selectedContact != null) {
+                resolvedParams["recipient"] = selectedContact.name
+                resolvedParams["phone"] = selectedContact.phoneNumber
+            }
+            val result = tool?.execute(resolvedParams) ?: ToolExecutionResult(
+                pending.toolCall.toolName,
+                ExecutionStatus.FAILED,
+                "Tool not available."
+            )
+            _lastToolTrace.value = listOf(result)
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "assistant",
+                    text = result.message + (result.detail?.let { "\n$it" } ?: ""),
+                    toolSummary = result.toolName,
+                    executionStatus = result.status.name
+                )
+            )
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = result.message
+            speakIfEnabled(result.message, "en", false)
+        }
+    }
+
+    fun cancelPendingConfirmation() {
+        val pending = _pendingConfirmation.value ?: return
+        _pendingConfirmation.value = null
+        viewModelScope.launch {
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "system",
+                    text = "Cancelled: ${pending.title}",
+                    executionStatus = "CANCELLED"
+                )
+            )
+        }
+        _phase.value = AssistantPhase.IDLE
+        _activeStatusLine.value = "Action cancelled"
+    }
+
+    fun approveMemorySuggestion() {
+        val suggestion = _pendingMemorySuggestion.value ?: return
+        _pendingMemorySuggestion.value = null
+        viewModelScope.launch {
+            memoryManager.saveApprovedMemory(suggestion.category, suggestion.content)
+            _systemEvents.tryEmit(SystemEvent.ShowToast("Saved to memory"))
+        }
+    }
+
+    fun dismissMemorySuggestion() {
+        _pendingMemorySuggestion.value = null
+    }
+
+    fun addManualMemory(category: String, content: String) {
+        if (content.isBlank()) return
+        viewModelScope.launch {
+            memoryManager.saveApprovedMemory(category, content)
+        }
+    }
+
+    fun deleteMemory(id: Long) {
+        viewModelScope.launch { memoryManager.deleteMemory(id) }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch { memoryManager.clearAllMemories() }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { conversationDao.clearAll() }
+    }
+
+    fun addNote(title: String, body: String) {
+        if (body.isBlank()) return
+        viewModelScope.launch {
+            noteDao.insert(NoteEntity(title = title.ifBlank { "Note" }, body = body.trim()))
+        }
+    }
+
+    fun deleteNote(id: Long) {
+        viewModelScope.launch { noteDao.deleteById(id) }
+    }
+
+    fun inspectScreenNow() {
+        viewModelScope.launch {
+            _phase.value = AssistantPhase.THINKING
+            _activeStatusLine.value = "Inspecting screen with Gemini…"
+            val outcome = performScreenInspectForTool("Explain what is on my screen and suggest the safest next action.")
+            _lastToolTrace.value = listOf(outcome)
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "assistant",
+                    text = outcome.message,
+                    toolSummary = "inspect_screen",
+                    executionStatus = outcome.status.name
+                )
+            )
+            if (outcome.status == ExecutionStatus.SUCCESS) {
+                speakIfEnabled(outcome.message.take(260), "en", false)
+            } else {
+                _phase.value = AssistantPhase.IDLE
+                _activeStatusLine.value = outcome.message
+            }
+        }
+    }
+
+    private suspend fun performScreenInspectForTool(question: String): ToolExecutionResult {
+        val result = screenUnderstanding.analyzeCurrentOrAttached(
+            userQuestion = question,
+            attachedBitmap = _attachedMedia.value?.bitmap,
+            languageMode = settings.value.languageMode
+        )
+        return result.fold(
+            onSuccess = { analysis ->
+                ToolExecutionResult(
+                    toolName = "inspect_screen",
+                    status = ExecutionStatus.SUCCESS,
+                    message = analysis
+                )
+            },
+            onFailure = { err ->
+                ToolExecutionResult(
+                    toolName = "inspect_screen",
+                    status = ExecutionStatus.NEEDS_PERMISSION,
+                    message = err.localizedMessage ?: "Enable Accessibility Service or attach a screenshot first.",
+                    requiredPermission = "ACCESSIBILITY_SERVICE"
+                )
+            }
+        )
+    }
+
+    fun searchContactsInDashboard(query: String) {
+        if (!permissionManager.hasContacts()) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.READ_CONTACTS))
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = contactManager.findContacts(query, limit = 12)
+            withContext(Dispatchers.Main) {
+                _contactSearchResults.value = found
+            }
+        }
+    }
+
+    fun toggleForegroundWakeService(enable: Boolean) {
+        viewModelScope.launch {
+            if (enable) {
+                if (!permissionManager.hasMicrophone()) {
+                    _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
+                    return@launch
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
+                    _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
+                    return@launch
+                }
+                val s = settings.value
+                val localeTag = if (s.languageMode == LanguageMode.BENGALI) "bn-BD" else "en-US"
+                ForegroundAssistantService.start(appContext, s.assistantName, s.wakeWord, localeTag)
+                settingsManager.setBackgroundListeningEnabled(true)
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Background wake-word listening enabled"))
+            } else {
+                ForegroundAssistantService.stop(appContext)
+                settingsManager.setBackgroundListeningEnabled(false)
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening stopped"))
+            }
+            refreshSystemSnapshot()
+        }
+    }
+
+    fun runDirectQuickTool(toolName: String, params: Map<String, String> = emptyMap()) {
+        viewModelScope.launch {
+            val call = PlannedToolCall(toolName = toolName, parameters = params)
+            val result = handlePlannedToolCall(call, settings.value)
+            if (result != null) {
+                _lastToolTrace.value = listOf(result)
+                _activeStatusLine.value = result.message
+                _systemEvents.tryEmit(SystemEvent.ShowToast(result.message))
+            }
+        }
+    }
+
+    fun testAssistantVoice() {
+        val s = settings.value
+        val sample = if (s.languageMode == LanguageMode.BENGALI) {
+            "নমস্কার! আমি ${s.assistantName}। আপনার নির্দেশের জন্য প্রস্তুত।"
+        } else {
+            "Systems online. I am ${s.assistantName}, ready for your command."
+        }
+        _phase.value = AssistantPhase.SPEAKING
+        ttsManager.speak(
+            text = sample,
+            rate = s.ttsRate,
+            pitch = s.ttsPitch,
+            preferBengali = s.languageMode == LanguageMode.BENGALI
+        ) {
+            _phase.value = AssistantPhase.IDLE
+        }
+    }
+
+    private fun speakIfEnabled(text: String, languageHint: String, autoListenAfter: Boolean) {
+        val s = settings.value
+        if (!s.autoSpeakResponses) {
+            _phase.value = AssistantPhase.IDLE
+            return
+        }
+        _phase.value = AssistantPhase.SPEAKING
+        ttsManager.speak(
+            text = text,
+            rate = s.ttsRate,
+            pitch = s.ttsPitch,
+            preferBengali = languageHint == "bn" || containsBengali(text)
+        ) {
+            _phase.value = AssistantPhase.IDLE
+            if (autoListenAfter) {
+                startVoiceCommand()
+            }
+        }
+    }
+
+    private suspend fun recordError(message: String) {
+        _lastError.value = message
+        _phase.value = AssistantPhase.ERROR
+        _activeStatusLine.value = message
+        conversationDao.insert(
+            ConversationMessageEntity(
+                role = "assistant",
+                text = message,
+                executionStatus = "FAILED"
+            )
+        )
+    }
+
+    fun updateAssistantName(name: String) = viewModelScope.launch { settingsManager.updateAssistantName(name) }
+    fun updateWakeWord(word: String) = viewModelScope.launch { settingsManager.updateWakeWord(word) }
+    fun updateLanguageMode(mode: LanguageMode) = viewModelScope.launch { settingsManager.updateLanguageMode(mode) }
+    fun updateVoiceStyle(style: com.example.data.VoiceStyle) = viewModelScope.launch { settingsManager.updateVoiceStyle(style) }
+    fun updateListeningMode(mode: com.example.data.ListeningMode) = viewModelScope.launch { settingsManager.updateListeningMode(mode) }
+    fun setAutoSpeak(enabled: Boolean) = viewModelScope.launch { settingsManager.setAutoSpeakResponses(enabled) }
+    fun setConfirmSensitive(enabled: Boolean) = viewModelScope.launch { settingsManager.setConfirmSensitiveActions(enabled) }
+    fun updatePersonality(note: String) = viewModelScope.launch { settingsManager.updatePersonalityNote(note) }
+    fun updateTtsRate(rate: Float) = viewModelScope.launch { settingsManager.updateTtsRate(rate) }
+    fun updateTtsPitch(pitch: Float) = viewModelScope.launch { settingsManager.updateTtsPitch(pitch) }
+
+    override fun onCleared() {
+        voiceService.release()
+        ttsManager.release()
+        super.onCleared()
+    }
+}
