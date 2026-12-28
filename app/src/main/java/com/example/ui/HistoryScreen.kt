@@ -57,7 +57,8 @@ fun HistoryScreen(
     onDeleteMemory: (Long) -> Unit,
     onClearMemories: () -> Unit,
     onAddNote: (String, String) -> Unit,
-    onDeleteNote: (Long) -> Unit
+    onDeleteNote: (Long) -> Unit,
+    onEditMessage: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -145,7 +146,7 @@ fun HistoryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(messages.reversed(), key = { it.id }) { msg ->
-                            ChatBubble(message = msg)
+                            ChatBubble(message = msg, onEditMessage = onEditMessage)
                         }
                     }
                 }

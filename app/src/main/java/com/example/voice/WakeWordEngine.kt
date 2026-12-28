@@ -22,7 +22,8 @@ class WakeWordEngine(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var active = false
     private var wakePhrase = "hey jarvis"
-    private var languageTag = "en-US"
+    private var assistantAlias = "jarvis"
+    private var languageTag = "bn-BD"
     private var onWakeDetected: ((String) -> Unit)? = null
 
     private val _isRunning = MutableStateFlow(false)
@@ -30,10 +31,12 @@ class WakeWordEngine(private val context: Context) {
 
     fun start(
         phrase: String,
-        localeTag: String = "en-US",
+        localeTag: String = "bn-BD",
+        assistantName: String = "Jarvis",
         onDetected: (String) -> Unit
     ) {
         wakePhrase = phrase.trim().lowercase().ifEmpty { "hey jarvis" }
+        assistantAlias = assistantName.trim().lowercase().ifEmpty { "jarvis" }
         languageTag = localeTag
         onWakeDetected = onDetected
         active = true
@@ -72,7 +75,7 @@ class WakeWordEngine(private val context: Context) {
 
             override fun onError(error: Int) {
                 if (active) {
-                    val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2000L else 1200L
+                    val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 900L
                     mainHandler.postDelayed({ listenCycle() }, delayMs)
                 }
             }
@@ -86,20 +89,12 @@ class WakeWordEngine(private val context: Context) {
                         mainHandler.postDelayed({ listenCycle() }, 2500L)
                     }
                 } else if (active) {
-                    mainHandler.postDelayed({ listenCycle() }, 600L)
+                    mainHandler.postDelayed({ listenCycle() }, 450L)
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val matched = candidates.firstOrNull { matchesWakePhrase(it) }
-                if (matched != null) {
-                    onWakeDetected?.invoke(matched)
-                    destroyRecognizer()
-                    if (active) {
-                        mainHandler.postDelayed({ listenCycle() }, 2500L)
-                    }
-                }
+                // Wait for onResults so full commands like "Hey Jarvis, open YouTube" are not truncated.
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -108,8 +103,11 @@ class WakeWordEngine(private val context: Context) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
         }
         runCatching { sr.startListening(intent) }
     }
@@ -118,8 +116,8 @@ class WakeWordEngine(private val context: Context) {
         val h = heard.lowercase()
         val variants = buildSet {
             add(wakePhrase)
-            // Common English + Bengali phonetic variants for default Jarvis phrase
-            if (wakePhrase.contains("jarvis")) {
+            add(assistantAlias)
+            if (wakePhrase.contains("jarvis") || assistantAlias.contains("jarvis")) {
                 add("hey jarvis")
                 add("hi jarvis")
                 add("ok jarvis")

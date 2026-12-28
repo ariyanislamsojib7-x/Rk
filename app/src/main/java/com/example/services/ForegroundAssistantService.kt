@@ -54,7 +54,11 @@ class ForegroundAssistantService : Service() {
         }
 
         _isServiceRunning.value = true
-        wakeWordEngine?.start(phrase = wakeWord, localeTag = localeTag) { heard ->
+        wakeWordEngine?.start(
+            phrase = wakeWord,
+            localeTag = localeTag,
+            assistantName = assistantName
+        ) { heard ->
             _wakeTriggers.tryEmit(heard)
             val openIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

@@ -23,7 +23,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 
 private const val TAG = "GeminiService"
 private const val PRIMARY_FAST_TIMEOUT_MS = 10_000L
@@ -41,7 +43,15 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "quota",
     "rate limit",
     "too many requests",
-    "deadline exceeded"
+    "deadline exceeded",
+    "something unexpected",
+    "unexpected error",
+    "empty plan",
+    "terminated",
+    "connection reset",
+    "broken pipe",
+    "timed out",
+    "try again"
 )
 
 class GeminiService {
@@ -99,7 +109,7 @@ class GeminiService {
     private val fastPlanModel by lazy {
         aiClient.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL, maxTokens = 1024)
+            generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL, maxTokens = 2048)
         )
     }
 
@@ -107,7 +117,7 @@ class GeminiService {
     private val heavyPlanModel by lazy {
         aiClient.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildPlanConfig(ThinkingLevel.LOW, maxTokens = 2048)
+            generationConfig = buildPlanConfig(ThinkingLevel.LOW, maxTokens = 3072)
         )
     }
 
@@ -126,18 +136,31 @@ class GeminiService {
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
+        val message = e.message.orEmpty().lowercase()
+        if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            return false
+        }
+        if (e is RequestTimeoutException ||
+            e is QuotaExceededException ||
+            e is IOException ||
+            e is JSONException ||
+            e is IllegalStateException
+        ) {
+            return true
+        }
+        val simpleName = e.javaClass.simpleName
+        if (simpleName == "UnknownException" ||
+            simpleName == "SerializationException" ||
+            simpleName == "ResponseStoppedException" ||
+            simpleName == "InvalidStateException"
+        ) {
             return true
         }
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
-        return false
+        return TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
     }
 
     private suspend fun <T> runWithFallback(
@@ -184,7 +207,7 @@ class GeminiService {
         val fallbackLabel = if (hasImage) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
         val primaryTimeout = if (hasImage) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_FAST_TIMEOUT_MS
 
-        val rawJson = runWithFallback(
+        return runWithFallback(
             primary = primary,
             primaryLabel = primaryLabel,
             fallback = fallback,
@@ -215,13 +238,12 @@ class GeminiService {
                     buffer.append(delta)
                 }
             }
-            buffer.toString()
+            val rawJson = buffer.toString()
+            if (rawJson.isBlank()) {
+                throw IllegalStateException("Gemini returned an empty plan response.")
+            }
+            parsePlanJson(rawJson)
         }
-
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty plan response.")
-        }
-        return parsePlanJson(rawJson)
     }
 
     suspend fun analyzeScreenOrImage(

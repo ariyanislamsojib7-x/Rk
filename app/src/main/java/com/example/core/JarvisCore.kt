@@ -37,12 +37,15 @@ import com.example.tools.ToolRegistry
 import com.example.tools.WhatsAppController
 import com.example.tools.YouTubeController
 import com.example.ui.theme.containsBengali
+import com.example.voice.GeminiTtsPlayer
 import com.example.voice.TextToSpeechManager
 import com.example.voice.VoiceRecognitionService
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +87,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val screenUnderstanding = ScreenUnderstanding(accessibilityController, geminiService)
     val voiceService = VoiceRecognitionService(appContext)
     val ttsManager = TextToSpeechManager(appContext)
+    private val geminiTtsPlayer = GeminiTtsPlayer()
+    private var ttsJob: Job? = null
+    private val _geminiSpeaking = MutableStateFlow(false)
+    private var sessionContinuousActive = false
+    private var lastWakeText = ""
+    private var lastWakeTimeMs = 0L
 
     private val _systemEvents = MutableSharedFlow<SystemEvent>(extraBufferCapacity = 8)
     val systemEvents: SharedFlow<SystemEvent> = _systemEvents.asSharedFlow()
@@ -136,7 +146,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val foregroundServiceRunning: StateFlow<Boolean> = ForegroundAssistantService.isServiceRunning
     val voiceAmplitude: StateFlow<Float> = voiceService.rmsLevel
     val partialTranscript: StateFlow<String> = voiceService.partialText
-    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
+    val isSpeaking: StateFlow<Boolean> = combine(ttsManager.isSpeaking, _geminiSpeaking) { local, cloud ->
+        local || cloud
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     val bengaliVoiceAvailable: StateFlow<Boolean> = ttsManager.bengaliVoiceAvailable
     val availableVoices: StateFlow<List<com.example.voice.VoiceInfo>> = ttsManager.availableVoices
     val activeVoiceLabel: StateFlow<String> = ttsManager.activeVoiceLabel
@@ -145,8 +157,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val _phase = MutableStateFlow(AssistantPhase.IDLE)
     val phase: StateFlow<AssistantPhase> = _phase.asStateFlow()
 
-    private val _activeStatusLine = MutableStateFlow("Ready for your command")
+    private val _activeStatusLine = MutableStateFlow("")
     val activeStatusLine: StateFlow<String> = _activeStatusLine.asStateFlow()
+
+    private val _draftInput = MutableStateFlow<String?>(null)
+    val draftInput: StateFlow<String?> = _draftInput.asStateFlow()
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
@@ -179,8 +194,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         refreshSystemSnapshot()
         viewModelScope.launch {
             ForegroundAssistantService.wakeTriggers.collect { heard ->
-                _activeStatusLine.value = "Wake word detected: \"$heard\""
-                startVoiceCommand()
+                handleBackgroundWakeUtterance(heard)
             }
         }
     }
@@ -206,15 +220,79 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _lastError.value = null
         if (_phase.value == AssistantPhase.ERROR) {
             _phase.value = AssistantPhase.IDLE
-            _activeStatusLine.value = "Ready for your command"
+            _activeStatusLine.value = ""
         }
     }
 
-    fun interruptSpeech() {
+    fun requestEditMessage(text: String) {
+        _draftInput.value = text
+    }
+
+    fun consumeDraftInput() {
+        _draftInput.value = null
+    }
+
+    fun handleBackgroundWakeUtterance(heard: String) {
+        val cleaned = heard.trim()
+        if (cleaned.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (cleaned.equals(lastWakeText, ignoreCase = true) && now - lastWakeTimeMs < 2500L) {
+            return
+        }
+        lastWakeText = cleaned
+        lastWakeTimeMs = now
+
+        val remaining = stripWakePhrase(cleaned)
+        if (remaining.length >= 2) {
+            _activeStatusLine.value = remaining
+            submitCommand(remaining)
+        } else {
+            _activeStatusLine.value = "Listening…"
+            startVoiceCommand()
+        }
+    }
+
+    private fun stripWakePhrase(heard: String): String {
+        var text = heard.trim()
+        val s = settings.value
+        val phrases = listOf(
+            s.wakeWord.trim(),
+            "hey ${s.assistantName.trim()}",
+            "ok ${s.assistantName.trim()}",
+            "hi ${s.assistantName.trim()}",
+            s.assistantName.trim(),
+            "hey jarvis",
+            "ok jarvis",
+            "hi jarvis",
+            "jarvis",
+            "হেই জার্ভিস",
+            "ওকে জার্ভিস",
+            "জার্ভিস"
+        ).filter { it.isNotBlank() }.distinctBy { it.lowercase() }.sortedByDescending { it.length }
+
+        for (p in phrases) {
+            val idx = text.lowercase().indexOf(p.lowercase())
+            if (idx >= 0) {
+                text = (text.substring(0, idx) + " " + text.substring(idx + p.length)).trim()
+            }
+        }
+        return text.trim(',', '.', '!', '?', '।', ' ')
+    }
+
+    private fun stopAllSpeech() {
+        ttsJob?.cancel()
+        ttsJob = null
+        geminiTtsPlayer.stop()
+        _geminiSpeaking.value = false
         ttsManager.stop()
+    }
+
+    fun interruptSpeech() {
+        sessionContinuousActive = false
+        stopAllSpeech()
         if (_phase.value == AssistantPhase.SPEAKING) {
             _phase.value = AssistantPhase.IDLE
-            _activeStatusLine.value = "Speech stopped"
+            _activeStatusLine.value = ""
         }
     }
 
@@ -224,7 +302,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _activeStatusLine.value = "Grant Microphone permission to speak"
             return
         }
-        interruptSpeech()
+        stopAllSpeech()
+        sessionContinuousActive = settings.value.listeningMode == com.example.data.ListeningMode.CONTINUOUS
         _lastError.value = null
         val localeTag = when (settings.value.languageMode) {
             LanguageMode.BENGALI -> "bn-BD"
@@ -240,18 +319,31 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 submitCommand(spokenText)
             },
             onError = { message ->
-                _phase.value = AssistantPhase.ERROR
-                _lastError.value = message
-                _activeStatusLine.value = message
+                if (sessionContinuousActive && settings.value.listeningMode == com.example.data.ListeningMode.CONTINUOUS &&
+                    (message.contains("No speech", ignoreCase = true) || message.contains("didn't catch", ignoreCase = true) || message.contains("timeout", ignoreCase = true))
+                ) {
+                    viewModelScope.launch {
+                        delay(300L)
+                        if (sessionContinuousActive && _phase.value != AssistantPhase.THINKING && _phase.value != AssistantPhase.SPEAKING) {
+                            startVoiceCommand()
+                        }
+                    }
+                } else {
+                    sessionContinuousActive = false
+                    _phase.value = AssistantPhase.ERROR
+                    _lastError.value = message
+                    _activeStatusLine.value = message
+                }
             }
         )
     }
 
     fun stopVoiceCommand() {
+        sessionContinuousActive = false
         voiceService.stopListening()
         if (_phase.value == AssistantPhase.LISTENING) {
             _phase.value = AssistantPhase.IDLE
-            _activeStatusLine.value = "Ready"
+            _activeStatusLine.value = ""
         }
     }
 
@@ -260,7 +352,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val media = _attachedMedia.value
         if (text.isEmpty() && media?.bitmap == null) return
 
-        interruptSpeech()
+        stopAllSpeech()
         _lastError.value = null
         _lastToolTrace.value = emptyList()
 
@@ -384,11 +476,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     _phase.value = AssistantPhase.AWAITING_CONFIRMATION
                     _activeStatusLine.value = "Awaiting your confirmation"
                 } else {
-                    _activeStatusLine.value = "Completed"
+                    _activeStatusLine.value = ""
+                    val keepListening = currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS && sessionContinuousActive
                     speakIfEnabled(
                         text = plan.spokenReply.ifBlank { finalReply },
                         languageHint = plan.detectedLanguage,
-                        autoListenAfter = currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS
+                        autoListenAfter = keepListening
                     )
                 }
 
@@ -431,7 +524,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 } else {
-                    recordError(raw)
+                    val cleanMsg = raw.ifBlank { "AI error (${e.javaClass.simpleName})." }
+                    recordError(cleanMsg)
                 }
             }
         }
@@ -747,7 +841,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val s = settings.value
-                val localeTag = if (s.languageMode == LanguageMode.BENGALI) "bn-BD" else "en-US"
+                val localeTag = if (s.languageMode == LanguageMode.ENGLISH) "en-US" else "bn-BD"
                 ForegroundAssistantService.start(appContext, s.assistantName, s.wakeWord, localeTag)
                 settingsManager.setBackgroundListeningEnabled(true)
                 _systemEvents.tryEmit(SystemEvent.ShowToast("Background wake-word listening enabled"))
@@ -779,38 +873,93 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         } else {
             "Systems online. I am ${s.assistantName}, ready for your command."
         }
-        _phase.value = AssistantPhase.SPEAKING
-        ttsManager.speak(
+        val preferBn = s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale
+        speakWithPreferredEngine(
             text = sample,
-            rate = s.ttsRate,
-            pitch = s.ttsPitch,
-            preferBengali = s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale,
-            preferFemale = s.voiceStyle.preferFemale,
-            preferredVoiceName = s.preferredVoiceName
-        ) {
-            _phase.value = AssistantPhase.IDLE
-        }
+            preferBengali = preferBn,
+            autoListenAfter = false
+        )
     }
 
     private fun speakIfEnabled(text: String, languageHint: String, autoListenAfter: Boolean) {
         val s = settings.value
         if (!s.autoSpeakResponses) {
             _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = ""
+            if (autoListenAfter) {
+                viewModelScope.launch {
+                    delay(250L)
+                    if (sessionContinuousActive) startVoiceCommand()
+                }
+            }
             return
         }
-        _phase.value = AssistantPhase.SPEAKING
-        ttsManager.speak(
+        speakWithPreferredEngine(
             text = text,
-            rate = s.ttsRate,
-            pitch = s.ttsPitch,
             preferBengali = languageHint == "bn" || containsBengali(text),
-            preferFemale = s.voiceStyle.preferFemale,
-            preferredVoiceName = s.preferredVoiceName
-        ) {
+            autoListenAfter = autoListenAfter
+        )
+    }
+
+    private fun speakWithPreferredEngine(
+        text: String,
+        preferBengali: Boolean,
+        autoListenAfter: Boolean
+    ) {
+        val s = settings.value
+        stopAllSpeech()
+        _phase.value = AssistantPhase.SPEAKING
+        _activeStatusLine.value = ""
+
+        val onDone: () -> Unit = {
+            _geminiSpeaking.value = false
             _phase.value = AssistantPhase.IDLE
-            if (autoListenAfter) {
-                startVoiceCommand()
+            _activeStatusLine.value = ""
+            if (autoListenAfter && sessionContinuousActive) {
+                viewModelScope.launch {
+                    delay(280L)
+                    if (sessionContinuousActive && _phase.value == AssistantPhase.IDLE) {
+                        startVoiceCommand()
+                    }
+                }
             }
+        }
+
+        val geminiVoice = s.voiceStyle.geminiVoiceName
+        if (geminiVoice.isNotBlank()) {
+            val langCode = if (preferBengali) "bn-BD" else "en-US"
+            _geminiSpeaking.value = true
+            ttsJob = viewModelScope.launch {
+                val played = geminiTtsPlayer.synthesizeAndPlay(
+                    text = text,
+                    voiceName = geminiVoice,
+                    languageCode = langCode,
+                    onStart = { _geminiSpeaking.value = true },
+                    onComplete = { onDone() }
+                )
+                if (!played) {
+                    _geminiSpeaking.value = false
+                    ttsManager.speak(
+                        text = text,
+                        rate = s.ttsRate,
+                        pitch = s.ttsPitch,
+                        preferBengali = preferBengali,
+                        preferFemale = s.voiceStyle.preferFemale,
+                        preferredVoiceName = s.preferredVoiceName,
+                        onDone = onDone
+                    )
+                }
+            }
+        } else {
+            ttsManager.speak(
+                text = text,
+                rate = s.ttsRate,
+                pitch = s.ttsPitch,
+                preferBengali = preferBengali,
+                preferFemale = s.voiceStyle.preferFemale,
+                preferredVoiceName = s.preferredVoiceName,
+                onDone = onDone
+            )
         }
     }
 
@@ -840,6 +989,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateTtsPitch(pitch: Float) = viewModelScope.launch { settingsManager.updateTtsPitch(pitch) }
 
     override fun onCleared() {
+        stopAllSpeech()
         voiceService.release()
         ttsManager.release()
         super.onCleared()

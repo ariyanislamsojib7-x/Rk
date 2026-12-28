@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
@@ -96,7 +97,7 @@ class MainActivity : ComponentActivity() {
         val wokeFromService = intent?.getStringExtra(ForegroundAssistantService.EXTRA_WAKE_TRIGGERED)
         if (!wokeFromService.isNullOrBlank()) {
             intent.removeExtra(ForegroundAssistantService.EXTRA_WAKE_TRIGGERED)
-            jarvisCore.startVoiceCommand()
+            jarvisCore.handleBackgroundWakeUtterance(wokeFromService)
         }
 
         setContent {
@@ -105,6 +106,16 @@ class MainActivity : ComponentActivity() {
                     JarvisApp(jarvisCore = jarvisCore)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val wokeFromService = intent.getStringExtra(ForegroundAssistantService.EXTRA_WAKE_TRIGGERED)
+        if (!wokeFromService.isNullOrBlank()) {
+            intent.removeExtra(ForegroundAssistantService.EXTRA_WAKE_TRIGGERED)
+            jarvisCore.handleBackgroundWakeUtterance(wokeFromService)
         }
     }
 
@@ -148,6 +159,7 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
     val installedApps by jarvisCore.installedApps.collectAsStateWithLifecycle()
     val permissionStatuses by jarvisCore.permissionStatuses.collectAsStateWithLifecycle()
     val contactResults by jarvisCore.contactSearchResults.collectAsStateWithLifecycle()
+    val draftInput by jarvisCore.draftInput.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -292,6 +304,11 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                             installedApps = installedApps,
                             permissionStatuses = permissionStatuses,
                             contactResults = contactResults,
+                            draftInput = draftInput,
+                            onEditFromHistory = { text ->
+                                jarvisCore.requestEditMessage(text)
+                                currentTab = JarvisTab.CORE
+                            },
                             onLaunchPhotoPicker = {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -377,6 +394,11 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                         installedApps = installedApps,
                         permissionStatuses = permissionStatuses,
                         contactResults = contactResults,
+                        draftInput = draftInput,
+                        onEditFromHistory = { text ->
+                            jarvisCore.requestEditMessage(text)
+                            currentTab = JarvisTab.CORE
+                        },
                         onLaunchPhotoPicker = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -435,6 +457,8 @@ private fun TabContent(
     installedApps: List<com.example.tools.InstalledAppInfo>,
     permissionStatuses: List<com.example.core.PermissionStatusItem>,
     contactResults: List<com.example.tools.ContactCandidate>,
+    draftInput: String?,
+    onEditFromHistory: (String) -> Unit,
     onLaunchPhotoPicker: () -> Unit,
     onLaunchDocPicker: () -> Unit,
     onRequestPermission: (com.example.core.PermissionStatusItem) -> Unit
@@ -455,6 +479,10 @@ private fun TabContent(
             lastToolTrace = lastToolTrace,
             pendingMemory = pendingMemory,
             attachedMedia = attachedMedia,
+            draftInput = draftInput,
+            onConsumeDraft = { jarvisCore.consumeDraftInput() },
+            onEditMessage = { jarvisCore.requestEditMessage(it) },
+            onToggleBgMic = { jarvisCore.toggleForegroundWakeService(!foregroundServiceRunning) },
             onOrbClick = {
                 if (phase == AssistantPhase.LISTENING) jarvisCore.stopVoiceCommand()
                 else jarvisCore.startVoiceCommand()
@@ -480,7 +508,8 @@ private fun TabContent(
             onDeleteMemory = { jarvisCore.deleteMemory(it) },
             onClearMemories = { jarvisCore.clearAllMemories() },
             onAddNote = { title, body -> jarvisCore.addNote(title, body) },
-            onDeleteNote = { jarvisCore.deleteNote(it) }
+            onDeleteNote = { jarvisCore.deleteNote(it) },
+            onEditMessage = onEditFromHistory
         )
 
         JarvisTab.TOOLS -> ToolsScreen(

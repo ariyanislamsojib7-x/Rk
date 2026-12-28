@@ -1,5 +1,9 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
@@ -33,13 +38,14 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -63,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -104,6 +111,10 @@ fun CoreScreen(
     lastToolTrace: List<ToolExecutionResult>,
     pendingMemory: MemorySuggestion?,
     attachedMedia: AttachedMedia?,
+    draftInput: String? = null,
+    onConsumeDraft: () -> Unit = {},
+    onEditMessage: (String) -> Unit = {},
+    onToggleBgMic: () -> Unit = {},
     onOrbClick: () -> Unit,
     onStopSpeech: () -> Unit,
     onSubmitCommand: (String) -> Unit,
@@ -119,6 +130,13 @@ fun CoreScreen(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val previewMessages = remember(messages) { messages.takeLast(6) }
+
+    LaunchedEffect(draftInput) {
+        if (!draftInput.isNullOrBlank()) {
+            inputText = draftInput
+            onConsumeDraft()
+        }
+    }
 
     LaunchedEffect(previewMessages.size) {
         if (previewMessages.isNotEmpty()) {
@@ -188,8 +206,18 @@ fun CoreScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (foregroundServiceRunning) {
-                        StatusBadge(label = "BG MIC", color = StatusEmerald)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onToggleBgMic)
+                            .testTag("toggle_bg_mic_pill"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        StatusBadge(
+                            label = if (foregroundServiceRunning) "BG MIC" else "BG OFF",
+                            color = if (foregroundServiceRunning) StatusEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     StatusBadge(
                         label = phaseLabel(phase),
@@ -255,37 +283,23 @@ fun CoreScreen(
                             amplitude = amplitude,
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (partialTranscript.isNotBlank()) partialTranscript else statusLine,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = adaptiveBodyFont(partialTranscript.ifBlank { statusLine })
-                            ),
-                            color = if (phase == AssistantPhase.ERROR) StatusCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        AnimatedVisibility(visible = isSpeaking) {
-                            Surface(
-                                modifier = Modifier
-                                    .padding(top = 8.dp)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onStopSpeech)
-                                    .testTag("stop_speaking_chip"),
-                                color = StatusCoral.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, StatusCoral.copy(alpha = 0.55f)),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Stop, contentDescription = null, tint = StatusCoral, modifier = Modifier.size(18.dp))
-                                    Text("Interrupt Speech", color = StatusCoral, style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
+                        val displayStatus = when {
+                            partialTranscript.isNotBlank() -> partialTranscript
+                            statusLine.isBlank() || statusLine.equals("Completed", ignoreCase = true) -> ""
+                            phase == AssistantPhase.IDLE -> ""
+                            else -> statusLine
+                        }
+                        if (displayStatus.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = displayStatus,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = adaptiveBodyFont(displayStatus)
+                                ),
+                                color = if (phase == AssistantPhase.ERROR) StatusCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -403,7 +417,13 @@ fun CoreScreen(
                     }
                 } else {
                     items(previewMessages, key = { it.id }) { msg ->
-                        ChatBubble(message = msg)
+                        ChatBubble(
+                            message = msg,
+                            onEditMessage = { text ->
+                                inputText = text
+                                onEditMessage(text)
+                            }
+                        )
                     }
                 }
             }
@@ -594,7 +614,11 @@ private fun QuickCommandPill(icon: ImageVector, label: String, onClick: () -> Un
 }
 
 @Composable
-fun ChatBubble(message: ConversationMessageEntity) {
+fun ChatBubble(
+    message: ConversationMessageEntity,
+    onEditMessage: ((String) -> Unit)? = null
+) {
+    val context = LocalContext.current
     val isUser = message.role == "user"
     val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     val containerColor = when {
@@ -620,25 +644,35 @@ fun ChatBubble(message: ConversationMessageEntity) {
             color = containerColor,
             border = BorderStroke(1.dp, borderColor)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = adaptiveBodyFont(message.text)
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (!message.toolSummary.isNullOrBlank() || !message.executionStatus.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val badgeColor = when (message.executionStatus) {
-                            "SUCCESS" -> StatusEmerald
-                            "OPENED" -> ElectricCyan
-                            "FAILED" -> StatusCoral
-                            "CANCELLED" -> StatusAmber
-                            else -> NeonViolet
-                        }
+            Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 2.dp)) {
+                SelectionContainer {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = adaptiveBodyFont(message.text)
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (!message.executionStatus.isNullOrBlank()) {
+                            val badgeColor = when (message.executionStatus) {
+                                "SUCCESS" -> StatusEmerald
+                                "OPENED" -> ElectricCyan
+                                "FAILED" -> StatusCoral
+                                "CANCELLED" -> StatusAmber
+                                else -> NeonViolet
+                            }
                             StatusBadge(label = message.executionStatus, color = badgeColor)
                         }
                         if (!message.toolSummary.isNullOrBlank()) {
@@ -648,6 +682,36 @@ fun ChatBubble(message: ConversationMessageEntity) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isUser && onEditMessage != null) {
+                            IconButton(
+                                onClick = { onEditMessage(message.text) },
+                                modifier = Modifier.testTag("edit_message_button_${message.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit and resend message",
+                                    tint = ElectricCyan.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Jarvis message", message.text))
+                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("copy_message_button_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy message",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

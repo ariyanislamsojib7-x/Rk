@@ -23,12 +23,17 @@ enum class VoiceStyle(
     val label: String,
     val defaultRate: Float,
     val defaultPitch: Float,
-    val preferFemale: Boolean = false
+    val preferFemale: Boolean = false,
+    val geminiVoiceName: String = ""
 ) {
     CALM("Calm Companion", 0.96f, 0.96f),
     CRISP("Tactical Crisp", 1.08f, 1.0f),
     WARM("Warm Natural", 0.92f, 1.04f),
-    FEMALE_PRO("Professional Female (মেয়ে কণ্ঠ)", 1.02f, 1.06f, preferFemale = true)
+    FEMALE_PRO("Professional Female (মেয়ে কণ্ঠ)", 1.02f, 1.06f, preferFemale = true),
+    GEMINI_FEMALE("Gemini Aoede (রিয়েল মেয়ে)", 1.0f, 1.0f, preferFemale = true, geminiVoiceName = "Aoede"),
+    GEMINI_FEMALE_WARM("Gemini Kore (নরম মেয়ে)", 1.0f, 1.0f, preferFemale = true, geminiVoiceName = "Kore"),
+    GEMINI_MALE("Gemini Charon (রিয়েল ছেলে)", 1.0f, 1.0f, preferFemale = false, geminiVoiceName = "Charon"),
+    GEMINI_MALE_FRIENDLY("Gemini Puck (স্বাভাবিক ছেলে)", 1.0f, 1.0f, preferFemale = false, geminiVoiceName = "Puck")
 }
 
 enum class ListeningMode(val label: String, val description: String) {
@@ -42,7 +47,7 @@ data class AssistantSettings(
     val wakeWord: String = "Hey Jarvis",
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val voiceStyle: VoiceStyle = VoiceStyle.CALM,
-    val listeningMode: ListeningMode = ListeningMode.PUSH_TO_TALK,
+    val listeningMode: ListeningMode = ListeningMode.CONTINUOUS,
     val backgroundListeningEnabled: Boolean = false,
     val autoSpeakResponses: Boolean = true,
     val confirmSensitiveActions: Boolean = true,
@@ -79,8 +84,8 @@ class SettingsManager(private val context: Context) {
                 VoiceStyle.valueOf(prefs[Keys.VOICE_STYLE] ?: VoiceStyle.CALM.name)
             }.getOrDefault(VoiceStyle.CALM),
             listeningMode = runCatching {
-                ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: ListeningMode.PUSH_TO_TALK.name)
-            }.getOrDefault(ListeningMode.PUSH_TO_TALK),
+                ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: ListeningMode.CONTINUOUS.name)
+            }.getOrDefault(ListeningMode.CONTINUOUS),
             backgroundListeningEnabled = prefs[Keys.BG_LISTENING] ?: false,
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: true,
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
