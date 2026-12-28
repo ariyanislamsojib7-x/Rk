@@ -44,7 +44,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         val appCheck = FirebaseAppCheck.getInstance()
-        appCheck.setTokenAutoRefreshEnabled(true)
 
         if (BuildConfig.DEBUG) {
             val persistenceKey = FirebaseApp.getInstance().persistenceKey
@@ -101,6 +100,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "Recaptcha site key not found.")
             }
         }
+        appCheck.setTokenAutoRefreshEnabled(true)
     } catch (e: Exception) {
         lastInitError = e.localizedMessage ?: e.javaClass.simpleName
         Log.e(TAG, "App Check initialization failed", e)
@@ -181,18 +181,18 @@ fun verifyAppCheckToken(
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
-        FirebaseAppCheck.getInstance().getAppCheckToken(true)
+        val app = FirebaseApp.getInstance()
+        val expectedAppId = app.options.applicationId
+        val appCheck = FirebaseAppCheck.getInstance()
+
+        appCheck.getAppCheckToken(true)
             .addOnSuccessListener { result ->
-                val valid = result.token.isNotBlank()
-                if (valid) {
-                    onResult(true, "App Check token verified successfully! Ready to chat.")
-                } else {
-                    onResult(false, "Firebase returned an empty App Check token.")
-                }
+                val inspection = inspectJwtToken(result.token, expectedAppId)
+                onResult(inspection.first, inspection.second)
             }
             .addOnFailureListener { err ->
                 Log.e(TAG, "Live App Check verification failed", err)
-                onResult(false, err.localizedMessage ?: err.javaClass.simpleName)
+                onResult(false, "Token exchange failed: ${err.localizedMessage ?: err.javaClass.simpleName}")
             }
     } catch (e: Exception) {
         Log.e(TAG, "Live App Check verification threw", e)
@@ -200,8 +200,111 @@ fun verifyAppCheckToken(
     }
 }
 
+private fun inspectJwtToken(token: String, expectedAppId: String): Pair<Boolean, String> {
+    if (token.isBlank()) {
+        return false to "Firebase returned an empty App Check token."
+    }
+    val parts = token.split(".")
+    if (parts.size < 2) {
+        // Check if it is a single base64 error JSON payload
+        val decoded = decodeBase64Url(token)
+        if (decoded != null && decoded.contains("error")) {
+            return false to "App Check dummy/error token: $decoded"
+        }
+        return false to "Malformed App Check token (len=${token.length}, prefix=${token.take(16)})."
+    }
+    val headerJson = decodeBase64Url(parts[0])
+    val payloadJson = decodeBase64Url(parts[1])
+    if (payloadJson == null) {
+        return false to "Could not decode App Check JWT payload."
+    }
+    return runCatching {
+        val obj = org.json.JSONObject(payloadJson)
+        val err = obj.optString("error", "")
+        if (err.isNotBlank()) {
+            return@runCatching false to "Firebase App Check returned error token: $err (check Debug Token & SHA-1/256 in Console)."
+        }
+        val sub = obj.optString("sub", "")
+        val iss = obj.optString("iss", "")
+        val expSec = obj.optLong("exp", 0L)
+        val nowSec = System.currentTimeMillis() / 1000L
+        val ttlMin = (expSec - nowSec) / 60L
+        val appMatch = sub.isNotBlank() && sub == expectedAppId
+        val details = "JWT ok • appMatch=$appMatch • ttl=${ttlMin}m • iss=${iss.substringAfterLast('/')}"
+        if (!appMatch) {
+            false to "Token App ID mismatch! token.sub=$sub vs app=$expectedAppId"
+        } else if (expSec > 0 && expSec <= nowSec) {
+            false to "Token already expired (check phone date/time!). $details"
+        } else if (headerJson != null && headerJson.contains("error")) {
+            false to "Header error: $headerJson"
+        } else {
+            true to "Valid real App Check JWT! ($details)"
+        }
+    }.getOrElse {
+        false to "Failed parsing App Check token: ${payloadJson.take(120)}"
+    }
+}
+
+private fun decodeBase64Url(segment: String): String? = runCatching {
+    val flags = android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+    String(android.util.Base64.decode(segment, flags), Charsets.UTF_8)
+}.getOrNull()
+
+fun clearAndRefreshAppCheckToken(
+    context: Context,
+    onResult: (ok: Boolean, message: String) -> Unit
+) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        val app = FirebaseApp.getInstance()
+        val appCheck = FirebaseAppCheck.getInstance()
+        if (BuildConfig.DEBUG) {
+            val prefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+                Context.MODE_PRIVATE
+            )
+            val current = sanitizeToken(prefs.getString(DEBUG_SECRET_KEY, null))
+            if (current != null) {
+                prefs.edit().putString(DEBUG_SECRET_KEY, current).commit()
+            }
+        }
+        appCheck.getAppCheckToken(true)
+            .addOnSuccessListener { result ->
+                val inspection = inspectJwtToken(result.token, app.options.applicationId)
+                onResult(inspection.first, inspection.second)
+            }
+            .addOnFailureListener { err ->
+                onResult(false, "Refresh failed: ${err.localizedMessage ?: err.javaClass.simpleName}")
+            }
+    } catch (e: Exception) {
+        onResult(false, e.localizedMessage ?: e.javaClass.simpleName)
+    }
+}
+
 private fun sanitizeToken(raw: String?): String? =
     raw?.trim()?.trim('"', '\'')?.takeIf { it.isNotBlank() }
+
+fun getCachedTokenDiagnostic(context: Context, onResult: (String) -> Unit) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        val app = FirebaseApp.getInstance()
+        val expectedAppId = app.options.applicationId
+        FirebaseAppCheck.getInstance().getAppCheckToken(false)
+            .addOnSuccessListener { result ->
+                val (_, detail) = inspectJwtToken(result.token, expectedAppId)
+                onResult(detail)
+            }
+            .addOnFailureListener { err ->
+                onResult("Cached token error: ${err.localizedMessage ?: err.javaClass.simpleName}")
+            }
+    } catch (e: Exception) {
+        onResult("AppCheck error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+    }
+}
 
 @Suppress("DEPRECATION")
 private fun readSigningCertBytes(context: Context): ByteArray? = runCatching {

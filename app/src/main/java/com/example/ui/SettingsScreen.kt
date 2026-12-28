@@ -211,11 +211,13 @@ fun SettingsScreen(
                 if (tokenCheckStatus != null) {
                     val (ok, msg) = tokenCheckStatus!!
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = if (ok) "✓ $msg" else "✕ $msg",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (ok) StatusEmerald else StatusCoral
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = if (ok) "✓ $msg" else "✕ $msg",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ok) StatusEmerald else StatusCoral
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(

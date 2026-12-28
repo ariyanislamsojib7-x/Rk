@@ -413,17 +413,26 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 Log.e(TAG, "Gemini command failed", e)
                 val raw = e.localizedMessage ?: "AI planning failed. Please verify connectivity and try again."
                 val lower = raw.lowercase()
-                val msg = if (
+                if (
                     lower.contains("permission denied") ||
                     lower.contains("app check") ||
                     lower.contains("attestation") ||
                     lower.contains("403")
                 ) {
-                    "$raw\n\nএটি ফোনের মাইক্রোফোন পারমিশন নয়—Firebase App Check যাচাই ফেইল করেছে। Settings ট্যাবে গিয়ে 'FIREBASE APP CHECK' কার্ড থেকে টোকেন কপি করে Firebase Console-এ যোগ করুন।"
+                    com.example.ai.getCachedTokenDiagnostic(appContext) { detail ->
+                        viewModelScope.launch {
+                            val msg = buildString {
+                                append(raw)
+                                append("\n\nToken check: ")
+                                append(detail)
+                                append("\n\nSettings → FIREBASE APP CHECK থেকে টোকেনটি Firebase Console (jarvis-ultimate-10f15)-এ মিলিয়ে নিন।")
+                            }
+                            recordError(msg)
+                        }
+                    }
                 } else {
-                    raw
+                    recordError(raw)
                 }
-                recordError(msg)
             }
         }
     }
