@@ -9,6 +9,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
@@ -86,9 +87,17 @@ class GeminiService {
         }
     }
 
+    // Use limited-use App Check tokens so Firebase AI Logic succeeds both with and without Replay Protection enforced.
+    private val aiClient by lazy {
+        Firebase.ai(
+            backend = GenerativeBackend.googleAI(),
+            useLimitedUseAppCheckTokens = true
+        )
+    }
+
     // Ultra-fast model for text-only interactive commands (supports ThinkingLevel.MINIMAL).
     private val fastPlanModel by lazy {
-        Firebase.ai.generativeModel(
+        aiClient.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL, maxTokens = 1024)
         )
@@ -96,21 +105,21 @@ class GeminiService {
 
     // Higher-capacity model for image commands or failover (requires ThinkingLevel.LOW, never MINIMAL).
     private val heavyPlanModel by lazy {
-        Firebase.ai.generativeModel(
+        aiClient.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildPlanConfig(ThinkingLevel.LOW, maxTokens = 2048)
         )
     }
 
     private val primaryVisionModel by lazy {
-        Firebase.ai.generativeModel(
+        aiClient.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildTextConfig(ThinkingLevel.LOW, maxTokens = 2048)
         )
     }
 
     private val fallbackVisionModel by lazy {
-        Firebase.ai.generativeModel(
+        aiClient.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 2048)
         )
