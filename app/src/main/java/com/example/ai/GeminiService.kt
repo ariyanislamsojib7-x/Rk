@@ -121,6 +121,14 @@ class GeminiService {
         )
     }
 
+    // Deeper reasoning model when the user enables "Think harder" from the + composer menu.
+    private val deepPlanModel by lazy {
+        aiClient.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildPlanConfig(ThinkingLevel.MEDIUM, maxTokens = 4096)
+        )
+    }
+
     private val primaryVisionModel by lazy {
         aiClient.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -198,14 +206,24 @@ class GeminiService {
         recentHistory: List<Content>,
         userInput: String,
         attachedImage: Bitmap? = null,
+        thinkHarder: Boolean = false,
         onFirstChunk: () -> Unit = {}
     ): AiPlanResponse {
         val hasImage = attachedImage != null
-        val primary = if (hasImage) heavyPlanModel else fastPlanModel
-        val primaryLabel = if (hasImage) "gemini-4-hydrogen" else "gemini-3.5-flash-lite"
-        val fallback = if (hasImage) fastPlanModel else heavyPlanModel
-        val fallbackLabel = if (hasImage) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
-        val primaryTimeout = if (hasImage) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_FAST_TIMEOUT_MS
+        val useHeavy = hasImage || thinkHarder
+        val primary = when {
+            thinkHarder -> deepPlanModel
+            hasImage -> heavyPlanModel
+            else -> fastPlanModel
+        }
+        val primaryLabel = when {
+            thinkHarder -> "gemini-4-hydrogen (medium)"
+            hasImage -> "gemini-4-hydrogen"
+            else -> "gemini-3.5-flash-lite"
+        }
+        val fallback = if (useHeavy) fastPlanModel else heavyPlanModel
+        val fallbackLabel = if (useHeavy) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
+        val primaryTimeout = if (useHeavy) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_FAST_TIMEOUT_MS
 
         return runWithFallback(
             primary = primary,

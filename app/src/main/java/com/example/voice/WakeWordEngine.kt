@@ -21,6 +21,8 @@ class WakeWordEngine(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var paused = false
+    private var alwaysListen = false
     private var wakePhrase = "hey jarvis"
     private var assistantAlias = "jarvis"
     private var languageTag = "bn-BD"
@@ -33,15 +35,35 @@ class WakeWordEngine(private val context: Context) {
         phrase: String,
         localeTag: String = "bn-BD",
         assistantName: String = "Jarvis",
+        alwaysListen: Boolean = false,
+        startPaused: Boolean = false,
         onDetected: (String) -> Unit
     ) {
         wakePhrase = phrase.trim().lowercase().ifEmpty { "hey jarvis" }
         assistantAlias = assistantName.trim().lowercase().ifEmpty { "jarvis" }
         languageTag = localeTag
+        this.alwaysListen = alwaysListen
+        this.paused = startPaused
         onWakeDetected = onDetected
         active = true
         _isRunning.value = true
-        mainHandler.post { listenCycle() }
+        mainHandler.removeCallbacksAndMessages(null)
+        if (!paused) {
+            mainHandler.post { listenCycle() }
+        } else {
+            mainHandler.post { destroyRecognizer() }
+        }
+    }
+
+    fun setPaused(shouldPause: Boolean) {
+        if (paused == shouldPause) return
+        paused = shouldPause
+        mainHandler.removeCallbacksAndMessages(null)
+        if (paused) {
+            mainHandler.post { destroyRecognizer() }
+        } else if (active) {
+            mainHandler.postDelayed({ listenCycle() }, 350L)
+        }
     }
 
     fun updatePhrase(phrase: String) {
@@ -50,13 +72,15 @@ class WakeWordEngine(private val context: Context) {
 
     fun stop() {
         active = false
+        paused = false
         _isRunning.value = false
         onWakeDetected = null
+        mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post { destroyRecognizer() }
     }
 
     private fun listenCycle() {
-        if (!active) return
+        if (!active || paused) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             stop()
             return
@@ -74,22 +98,33 @@ class WakeWordEngine(private val context: Context) {
             override fun onEndOfSpeech() {}
 
             override fun onError(error: Int) {
-                if (active) {
-                    val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 900L
+                if (active && !paused) {
+                    val delayMs = when (error) {
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                        SpeechRecognizer.ERROR_CLIENT -> 1400L
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 1800L
+                        else -> 700L
+                    }
                     mainHandler.postDelayed({ listenCycle() }, delayMs)
                 }
             }
 
             override fun onResults(results: Bundle?) {
+                if (!active || paused) return
                 val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val matched = candidates.firstOrNull { matchesWakePhrase(it) }
-                if (matched != null) {
+                val matched = if (alwaysListen) {
+                    candidates.firstOrNull { it.isNotBlank() }?.trim()
+                } else {
+                    candidates.firstOrNull { matchesWakePhrase(it) }
+                }
+                if (!matched.isNullOrBlank()) {
                     onWakeDetected?.invoke(matched)
-                    if (active) {
-                        mainHandler.postDelayed({ listenCycle() }, 2500L)
+                    if (active && !paused) {
+                        mainHandler.postDelayed({ listenCycle() }, if (alwaysListen) 2200L else 1800L)
                     }
-                } else if (active) {
-                    mainHandler.postDelayed({ listenCycle() }, 450L)
+                } else if (active && !paused) {
+                    mainHandler.postDelayed({ listenCycle() }, 400L)
                 }
             }
 

@@ -3,6 +3,7 @@ package com.example.core
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -89,10 +90,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val ttsManager = TextToSpeechManager(appContext)
     private val geminiTtsPlayer = GeminiTtsPlayer()
     private var ttsJob: Job? = null
+    private var listenRetryJob: Job? = null
     private val _geminiSpeaking = MutableStateFlow(false)
     private var sessionContinuousActive = false
+    private var appInForeground = true
     private var lastWakeText = ""
     private var lastWakeTimeMs = 0L
+    private var lastUserPrompt = ""
 
     private val _systemEvents = MutableSharedFlow<SystemEvent>(extraBufferCapacity = 8)
     val systemEvents: SharedFlow<SystemEvent> = _systemEvents.asSharedFlow()
@@ -163,6 +167,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val _draftInput = MutableStateFlow<String?>(null)
     val draftInput: StateFlow<String?> = _draftInput.asStateFlow()
 
+    private val _handsFreeActive = MutableStateFlow(false)
+    val handsFreeActive: StateFlow<Boolean> = _handsFreeActive.asStateFlow()
+
+    private val _thinkHarder = MutableStateFlow(false)
+    val thinkHarder: StateFlow<Boolean> = _thinkHarder.asStateFlow()
+
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
@@ -232,6 +242,35 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _draftInput.value = null
     }
 
+    fun toggleThinkHarder() {
+        _thinkHarder.value = !_thinkHarder.value
+        val label = if (_thinkHarder.value) "Think harder ON (deeper Gemini)" else "Think harder OFF (fast mode)"
+        _systemEvents.tryEmit(SystemEvent.ShowToast(label))
+    }
+
+    fun onAppForegrounded() {
+        appInForeground = true
+        ForegroundAssistantService.setPaused(true)
+        if (_handsFreeActive.value && _phase.value == AssistantPhase.IDLE && !isSpeaking.value) {
+            listenRetryJob?.cancel()
+            listenRetryJob = viewModelScope.launch {
+                delay(420L)
+                if (appInForeground && _handsFreeActive.value && _phase.value == AssistantPhase.IDLE && !isSpeaking.value) {
+                    listenNextTurn()
+                }
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        appInForeground = false
+        listenRetryJob?.cancel()
+        voiceService.stopListening()
+        if (_handsFreeActive.value || settings.value.backgroundListeningEnabled) {
+            ForegroundAssistantService.setPaused(false)
+        }
+    }
+
     fun handleBackgroundWakeUtterance(heard: String) {
         val cleaned = heard.trim()
         if (cleaned.isEmpty()) return
@@ -246,7 +285,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         if (remaining.length >= 2) {
             _activeStatusLine.value = remaining
             submitCommand(remaining)
-        } else {
+        } else if (appInForeground) {
             _activeStatusLine.value = "Listening…"
             startVoiceCommand()
         }
@@ -288,22 +327,109 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun interruptSpeech() {
-        sessionContinuousActive = false
         stopAllSpeech()
         if (_phase.value == AssistantPhase.SPEAKING) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
         }
+        if (_handsFreeActive.value && appInForeground) {
+            scheduleNextListen(280L)
+        }
     }
 
-    fun startVoiceCommand() {
+    fun toggleHandsFreeOrb() {
+        if (_handsFreeActive.value) {
+            stopHandsFreeSession()
+        } else {
+            startHandsFreeSession()
+        }
+    }
+
+    private fun startHandsFreeSession() {
         if (!permissionManager.hasMicrophone()) {
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
             _activeStatusLine.value = "Grant Microphone permission to speak"
             return
         }
         stopAllSpeech()
-        sessionContinuousActive = settings.value.listeningMode == com.example.data.ListeningMode.CONTINUOUS
+        _handsFreeActive.value = true
+        sessionContinuousActive = true
+        _lastError.value = null
+
+        val s = settings.value
+        val localeTag = if (s.languageMode == LanguageMode.ENGLISH) "en-US" else "bn-BD"
+        val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+            permissionManager.hasNotifications()
+        if (canNotify) {
+            ForegroundAssistantService.start(
+                context = appContext,
+                assistantName = s.assistantName,
+                wakeWord = s.wakeWord,
+                localeTag = localeTag,
+                handsFreeMode = true,
+                startPaused = appInForeground
+            )
+            viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
+        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
+        }
+
+        if (appInForeground) {
+            ForegroundAssistantService.setPaused(true)
+            listenNextTurn()
+        }
+    }
+
+    private fun stopHandsFreeSession() {
+        _handsFreeActive.value = false
+        sessionContinuousActive = false
+        listenRetryJob?.cancel()
+        listenRetryJob = null
+        stopAllSpeech()
+        voiceService.stopListening()
+        ForegroundAssistantService.stop(appContext)
+        viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(false) }
+        _phase.value = AssistantPhase.IDLE
+        _activeStatusLine.value = ""
+    }
+
+    fun startVoiceCommand() {
+        if (!_handsFreeActive.value) {
+            startHandsFreeSession()
+        } else {
+            listenNextTurn()
+        }
+    }
+
+    private fun scheduleNextListen(delayMs: Long) {
+        listenRetryJob?.cancel()
+        listenRetryJob = viewModelScope.launch {
+            delay(delayMs)
+            val shouldContinue = _handsFreeActive.value || sessionContinuousActive
+            if (shouldContinue && appInForeground &&
+                _phase.value != AssistantPhase.THINKING &&
+                _phase.value != AssistantPhase.EXECUTING &&
+                _phase.value != AssistantPhase.SPEAKING &&
+                _phase.value != AssistantPhase.AWAITING_CONFIRMATION
+            ) {
+                listenNextTurn()
+            }
+        }
+    }
+
+    private fun listenNextTurn() {
+        if (!permissionManager.hasMicrophone()) {
+            stopHandsFreeSession()
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
+            return
+        }
+        if (!appInForeground) {
+            ForegroundAssistantService.setPaused(false)
+            return
+        }
+        listenRetryJob?.cancel()
+        stopAllSpeech()
+        ForegroundAssistantService.setPaused(true)
         _lastError.value = null
         val localeTag = when (settings.value.languageMode) {
             LanguageMode.BENGALI -> "bn-BD"
@@ -311,25 +437,33 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.AUTO -> "bn-BD"
         }
         _phase.value = AssistantPhase.LISTENING
-        _activeStatusLine.value = "Listening ($localeTag)…"
+        _activeStatusLine.value = "Listening…"
         voiceService.startListening(
             languageTag = localeTag,
             onFinalResult = { spokenText ->
                 _phase.value = AssistantPhase.IDLE
                 submitCommand(spokenText)
             },
-            onError = { message ->
-                if (sessionContinuousActive && settings.value.listeningMode == com.example.data.ListeningMode.CONTINUOUS &&
-                    (message.contains("No speech", ignoreCase = true) || message.contains("didn't catch", ignoreCase = true) || message.contains("timeout", ignoreCase = true))
-                ) {
-                    viewModelScope.launch {
-                        delay(300L)
-                        if (sessionContinuousActive && _phase.value != AssistantPhase.THINKING && _phase.value != AssistantPhase.SPEAKING) {
-                            startVoiceCommand()
-                        }
+            onError = { _ -> },
+            onErrorCode = { code, message ->
+                if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    stopHandsFreeSession()
+                    _phase.value = AssistantPhase.ERROR
+                    _lastError.value = message
+                    _activeStatusLine.value = message
+                } else if (_handsFreeActive.value || sessionContinuousActive) {
+                    val backoffMs = when (code) {
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                        SpeechRecognizer.ERROR_CLIENT -> 1200L
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 1500L
+                        SpeechRecognizer.ERROR_AUDIO -> 900L
+                        else -> 350L
                     }
+                    _phase.value = AssistantPhase.IDLE
+                    _activeStatusLine.value = ""
+                    scheduleNextListen(backoffMs)
                 } else {
-                    sessionContinuousActive = false
                     _phase.value = AssistantPhase.ERROR
                     _lastError.value = message
                     _activeStatusLine.value = message
@@ -339,11 +473,23 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopVoiceCommand() {
-        sessionContinuousActive = false
-        voiceService.stopListening()
-        if (_phase.value == AssistantPhase.LISTENING) {
-            _phase.value = AssistantPhase.IDLE
-            _activeStatusLine.value = ""
+        stopHandsFreeSession()
+    }
+
+    fun speakMessageAloud(text: String, languageHint: String = "bn") {
+        speakWithPreferredEngine(
+            text = text,
+            preferBengali = languageHint == "bn" || containsBengali(text),
+            autoListenAfter = _handsFreeActive.value
+        )
+    }
+
+    fun regenerateLastResponse(promptOverride: String? = null) {
+        val candidate = promptOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: lastUserPrompt.takeIf { it.isNotEmpty() }
+            ?: messages.value.lastOrNull { it.role == "user" }?.text.orEmpty()
+        if (candidate.isNotBlank()) {
+            submitCommand(candidate)
         }
     }
 
@@ -357,6 +503,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _lastToolTrace.value = emptyList()
 
         val displayPrompt = text.ifEmpty { "Please analyze this attached image (${media?.label.orEmpty()})." }
+        lastUserPrompt = displayPrompt
 
         viewModelScope.launch {
             _phase.value = AssistantPhase.THINKING
@@ -420,6 +567,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     recentHistory = historyContents,
                     userInput = displayPrompt,
                     attachedImage = media?.bitmap,
+                    thinkHarder = _thinkHarder.value,
                     onFirstChunk = {
                         _activeStatusLine.value = "Receiving reply…"
                     }
@@ -477,7 +625,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     _activeStatusLine.value = "Awaiting your confirmation"
                 } else {
                     _activeStatusLine.value = ""
-                    val keepListening = currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS && sessionContinuousActive
+                    val keepListening = _handsFreeActive.value ||
+                        (currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS && sessionContinuousActive)
                     speakIfEnabled(
                         text = plan.spokenReply.ifBlank { finalReply },
                         languageHint = plan.detectedLanguage,
@@ -526,6 +675,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 } else {
                     val cleanMsg = raw.ifBlank { "AI error (${e.javaClass.simpleName})." }
                     recordError(cleanMsg)
+                    if (_handsFreeActive.value && appInForeground) {
+                        scheduleNextListen(1200L)
+                    }
                 }
             }
         }
@@ -842,10 +994,19 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
                 val s = settings.value
                 val localeTag = if (s.languageMode == LanguageMode.ENGLISH) "en-US" else "bn-BD"
-                ForegroundAssistantService.start(appContext, s.assistantName, s.wakeWord, localeTag)
+                ForegroundAssistantService.start(
+                    context = appContext,
+                    assistantName = s.assistantName,
+                    wakeWord = s.wakeWord,
+                    localeTag = localeTag,
+                    handsFreeMode = _handsFreeActive.value,
+                    startPaused = appInForeground && _handsFreeActive.value
+                )
                 settingsManager.setBackgroundListeningEnabled(true)
-                _systemEvents.tryEmit(SystemEvent.ShowToast("Background wake-word listening enabled"))
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening enabled"))
             } else {
+                _handsFreeActive.value = false
+                sessionContinuousActive = false
                 ForegroundAssistantService.stop(appContext)
                 settingsManager.setBackgroundListeningEnabled(false)
                 _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening stopped"))
@@ -886,11 +1047,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         if (!s.autoSpeakResponses) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
-            if (autoListenAfter) {
-                viewModelScope.launch {
-                    delay(250L)
-                    if (sessionContinuousActive) startVoiceCommand()
-                }
+            if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
+                scheduleNextListen(260L)
             }
             return
         }
@@ -915,13 +1073,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _geminiSpeaking.value = false
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
-            if (autoListenAfter && sessionContinuousActive) {
-                viewModelScope.launch {
-                    delay(280L)
-                    if (sessionContinuousActive && _phase.value == AssistantPhase.IDLE) {
-                        startVoiceCommand()
-                    }
-                }
+            if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
+                scheduleNextListen(320L)
             }
         }
 

@@ -40,9 +40,12 @@ class ForegroundAssistantService : Service() {
 
         val assistantName = intent?.getStringExtra(EXTRA_ASSISTANT_NAME) ?: "Jarvis"
         val wakeWord = intent?.getStringExtra(EXTRA_WAKE_WORD) ?: "Hey Jarvis"
-        val localeTag = intent?.getStringExtra(EXTRA_LOCALE_TAG) ?: "en-US"
+        val localeTag = intent?.getStringExtra(EXTRA_LOCALE_TAG) ?: "bn-BD"
+        val alwaysListen = intent?.getBooleanExtra(EXTRA_HANDS_FREE_MODE, false) ?: false
+        val startPaused = intent?.getBooleanExtra(EXTRA_START_PAUSED, false) ?: false
 
-        val notification = buildNotification(assistantName, wakeWord)
+        val subtitle = if (alwaysListen) "Hands-free listening active — tap notification to open" else wakeWord
+        val notification = buildNotification(assistantName, subtitle)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(
                 NOTIFICATION_ID,
@@ -53,18 +56,23 @@ class ForegroundAssistantService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        activeInstance = this
         _isServiceRunning.value = true
         wakeWordEngine?.start(
             phrase = wakeWord,
             localeTag = localeTag,
-            assistantName = assistantName
+            assistantName = assistantName,
+            alwaysListen = alwaysListen,
+            startPaused = startPaused
         ) { heard ->
             _wakeTriggers.tryEmit(heard)
-            val openIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra(EXTRA_WAKE_TRIGGERED, heard)
+            if (!alwaysListen) {
+                val openIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(EXTRA_WAKE_TRIGGERED, heard)
+                }
+                runCatching { startActivity(openIntent) }
             }
-            runCatching { startActivity(openIntent) }
         }
 
         return START_STICKY
@@ -72,6 +80,7 @@ class ForegroundAssistantService : Service() {
 
     override fun onDestroy() {
         wakeWordEngine?.stop()
+        if (activeInstance === this) activeInstance = null
         _isServiceRunning.value = false
         super.onDestroy()
     }
@@ -80,6 +89,7 @@ class ForegroundAssistantService : Service() {
 
     private fun stopSelfCleanly() {
         wakeWordEngine?.stop()
+        if (activeInstance === this) activeInstance = null
         _isServiceRunning.value = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -136,7 +146,12 @@ class ForegroundAssistantService : Service() {
         const val EXTRA_ASSISTANT_NAME = "extra_assistant_name"
         const val EXTRA_WAKE_WORD = "extra_wake_word"
         const val EXTRA_LOCALE_TAG = "extra_locale_tag"
+        const val EXTRA_HANDS_FREE_MODE = "extra_hands_free_mode"
+        const val EXTRA_START_PAUSED = "extra_start_paused"
         const val EXTRA_WAKE_TRIGGERED = "extra_wake_triggered"
+
+        @Volatile
+        private var activeInstance: ForegroundAssistantService? = null
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
@@ -144,23 +159,32 @@ class ForegroundAssistantService : Service() {
         private val _wakeTriggers = MutableSharedFlow<String>(extraBufferCapacity = 4)
         val wakeTriggers: SharedFlow<String> = _wakeTriggers.asSharedFlow()
 
+        fun setPaused(paused: Boolean) {
+            activeInstance?.wakeWordEngine?.setPaused(paused)
+        }
+
         fun start(
             context: Context,
             assistantName: String,
             wakeWord: String,
-            localeTag: String
+            localeTag: String,
+            handsFreeMode: Boolean = false,
+            startPaused: Boolean = false
         ) {
             val intent = Intent(context, ForegroundAssistantService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_ASSISTANT_NAME, assistantName)
                 putExtra(EXTRA_WAKE_WORD, wakeWord)
                 putExtra(EXTRA_LOCALE_TAG, localeTag)
+                putExtra(EXTRA_HANDS_FREE_MODE, handsFreeMode)
+                putExtra(EXTRA_START_PAUSED, startPaused)
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
             context.stopService(Intent(context, ForegroundAssistantService::class.java))
+            activeInstance = null
             _isServiceRunning.value = false
         }
     }

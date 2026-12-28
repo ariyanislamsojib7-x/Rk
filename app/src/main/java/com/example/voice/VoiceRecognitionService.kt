@@ -31,12 +31,15 @@ class VoiceRecognitionService(private val context: Context) {
     fun startListening(
         languageTag: String = "bn-BD",
         onFinalResult: (String) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        onErrorCode: ((Int, String) -> Unit)? = null
     ) {
         mainHandler.post {
             if (!isAvailable()) {
                 _isListening.value = false
-                onError("Speech recognition is not available on this device.")
+                val msg = "Speech recognition is not available on this device."
+                onErrorCode?.invoke(SpeechRecognizer.ERROR_CLIENT, msg)
+                onError(msg)
                 return@post
             }
 
@@ -76,9 +79,14 @@ class VoiceRecognitionService(private val context: Context) {
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                             "Network issue during speech recognition."
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer is busy."
+                        SpeechRecognizer.ERROR_CLIENT -> "Speech client reset."
                         else -> "Voice recognition error ($error)."
                     }
-                    onError(msg)
+                    if (onErrorCode != null) {
+                        onErrorCode(error, msg)
+                    } else {
+                        onError(msg)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -92,6 +100,8 @@ class VoiceRecognitionService(private val context: Context) {
                     _partialText.value = ""
                     if (text.isNotEmpty()) {
                         onFinalResult(text)
+                    } else if (onErrorCode != null) {
+                        onErrorCode(SpeechRecognizer.ERROR_NO_MATCH, "No speech detected.")
                     } else {
                         onError("No speech detected.")
                     }
@@ -117,14 +127,19 @@ class VoiceRecognitionService(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
             }
             runCatching {
                 recognizer.startListening(intent)
             }.onFailure { err ->
                 _isListening.value = false
-                onError(err.localizedMessage ?: "Failed to start microphone listening.")
+                val msg = err.localizedMessage ?: "Failed to start microphone listening."
+                if (onErrorCode != null) {
+                    onErrorCode(SpeechRecognizer.ERROR_CLIENT, msg)
+                } else {
+                    onError(msg)
+                }
             }
         }
     }
@@ -132,8 +147,10 @@ class VoiceRecognitionService(private val context: Context) {
     fun stopListening() {
         mainHandler.post {
             runCatching { speechRecognizer?.stopListening() }
+            destroyRecognizerInternal()
             _isListening.value = false
             _rmsLevel.value = 0f
+            _partialText.value = ""
         }
     }
 
@@ -142,6 +159,7 @@ class VoiceRecognitionService(private val context: Context) {
             destroyRecognizerInternal()
             _isListening.value = false
             _rmsLevel.value = 0f
+            _partialText.value = ""
         }
     }
 

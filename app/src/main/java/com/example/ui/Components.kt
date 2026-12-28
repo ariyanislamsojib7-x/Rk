@@ -121,7 +121,9 @@ fun JarvisCoreOrb(
     phase: AssistantPhase,
     amplitude: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sizeDp: androidx.compose.ui.unit.Dp = 210.dp,
+    handsFreeActive: Boolean = false
 ) {
     val accent = phaseAccentColor(phase)
     val secondary = when (phase) {
@@ -137,10 +139,10 @@ fun JarvisCoreOrb(
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = when (phase) {
-                    AssistantPhase.THINKING -> 2400
-                    AssistantPhase.EXECUTING -> 1900
-                    AssistantPhase.LISTENING -> 4200
+                durationMillis = when {
+                    phase == AssistantPhase.THINKING -> 2400
+                    phase == AssistantPhase.EXECUTING -> 1900
+                    phase == AssistantPhase.LISTENING || handsFreeActive -> 3800
                     else -> 14000
                 },
                 easing = LinearEasing
@@ -152,7 +154,7 @@ fun JarvisCoreOrb(
         initialValue = 360f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18000, easing = LinearEasing)
+            animation = tween(durationMillis = if (handsFreeActive) 9000 else 18000, easing = LinearEasing)
         ),
         label = "spin_slow"
     )
@@ -161,7 +163,7 @@ fun JarvisCoreOrb(
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.SPEAKING) 680 else 2200,
+                durationMillis = if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.SPEAKING || handsFreeActive) 680 else 2200,
                 easing = FastOutSlowInEasing
             ),
             repeatMode = RepeatMode.Reverse
@@ -174,25 +176,28 @@ fun JarvisCoreOrb(
         label = "smooth_amp"
     )
 
-    val centerIcon = when (phase) {
-        AssistantPhase.LISTENING -> Icons.Rounded.Mic
-        AssistantPhase.THINKING -> Icons.Rounded.Psychology
-        AssistantPhase.SPEAKING -> Icons.Rounded.GraphicEq
-        AssistantPhase.EXECUTING -> Icons.Rounded.CheckCircle
-        AssistantPhase.AWAITING_CONFIRMATION -> Icons.Rounded.Shield
-        AssistantPhase.ERROR -> Icons.Rounded.ErrorOutline
-        AssistantPhase.IDLE -> Icons.Rounded.AutoAwesome
+    val centerIcon = when {
+        phase == AssistantPhase.LISTENING -> Icons.Rounded.Mic
+        phase == AssistantPhase.THINKING -> Icons.Rounded.Psychology
+        phase == AssistantPhase.SPEAKING -> Icons.Rounded.GraphicEq
+        phase == AssistantPhase.EXECUTING -> Icons.Rounded.CheckCircle
+        phase == AssistantPhase.AWAITING_CONFIRMATION -> Icons.Rounded.Shield
+        phase == AssistantPhase.ERROR -> Icons.Rounded.ErrorOutline
+        handsFreeActive -> Icons.Rounded.Mic
+        else -> Icons.Rounded.AutoAwesome
     }
 
-    val desc = when (phase) {
-        AssistantPhase.LISTENING -> "Stop listening"
-        AssistantPhase.SPEAKING -> "Stop speaking"
-        else -> "Activate Jarvis voice command"
+    val desc = when {
+        handsFreeActive -> "Stop hands-free listening"
+        phase == AssistantPhase.SPEAKING -> "Stop speaking"
+        else -> "Start hands-free listening"
     }
+
+    val iconSize = (sizeDp.value * 0.22f).coerceIn(24f, 40f).dp
 
     Box(
         modifier = modifier
-            .size(210.dp)
+            .size(sizeDp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = desc }
@@ -202,14 +207,14 @@ fun JarvisCoreOrb(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseRadius = size.minDimension * 0.44f
-            val dynamicBoost = if (phase == AssistantPhase.LISTENING) smoothAmp * 16f else 0f
+            val dynamicBoost = if (phase == AssistantPhase.LISTENING || handsFreeActive) smoothAmp * (size.minDimension * 0.08f) else 0f
 
             // Ambient radial halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accent.copy(alpha = if (phase == AssistantPhase.IDLE) 0.24f else 0.42f),
-                        secondary.copy(alpha = 0.14f),
+                        accent.copy(alpha = if (phase == AssistantPhase.IDLE && !handsFreeActive) 0.24f else 0.46f),
+                        secondary.copy(alpha = if (handsFreeActive) 0.24f else 0.14f),
                         Color.Transparent
                     ),
                     center = center,
@@ -279,7 +284,7 @@ fun JarvisCoreOrb(
             imageVector = centerIcon,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(38.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }

@@ -119,6 +119,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        jarvisCore.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        jarvisCore.onAppBackgrounded()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         jarvisCore.refreshSystemSnapshot()
@@ -160,6 +170,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
     val permissionStatuses by jarvisCore.permissionStatuses.collectAsStateWithLifecycle()
     val contactResults by jarvisCore.contactSearchResults.collectAsStateWithLifecycle()
     val draftInput by jarvisCore.draftInput.collectAsStateWithLifecycle()
+    val handsFreeActive by jarvisCore.handsFreeActive.collectAsStateWithLifecycle()
+    val thinkHarder by jarvisCore.thinkHarder.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -305,6 +317,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                             permissionStatuses = permissionStatuses,
                             contactResults = contactResults,
                             draftInput = draftInput,
+                            handsFreeActive = handsFreeActive,
+                            thinkHarder = thinkHarder,
                             onEditFromHistory = { text ->
                                 jarvisCore.requestEditMessage(text)
                                 currentTab = JarvisTab.CORE
@@ -395,6 +409,8 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                         permissionStatuses = permissionStatuses,
                         contactResults = contactResults,
                         draftInput = draftInput,
+                        handsFreeActive = handsFreeActive,
+                        thinkHarder = thinkHarder,
                         onEditFromHistory = { text ->
                             jarvisCore.requestEditMessage(text)
                             currentTab = JarvisTab.CORE
@@ -458,6 +474,8 @@ private fun TabContent(
     permissionStatuses: List<com.example.core.PermissionStatusItem>,
     contactResults: List<com.example.tools.ContactCandidate>,
     draftInput: String?,
+    handsFreeActive: Boolean,
+    thinkHarder: Boolean,
     onEditFromHistory: (String) -> Unit,
     onLaunchPhotoPicker: () -> Unit,
     onLaunchDocPicker: () -> Unit,
@@ -479,14 +497,16 @@ private fun TabContent(
             lastToolTrace = lastToolTrace,
             pendingMemory = pendingMemory,
             attachedMedia = attachedMedia,
+            handsFreeActive = handsFreeActive,
+            thinkHarder = thinkHarder,
             draftInput = draftInput,
             onConsumeDraft = { jarvisCore.consumeDraftInput() },
             onEditMessage = { jarvisCore.requestEditMessage(it) },
             onToggleBgMic = { jarvisCore.toggleForegroundWakeService(!foregroundServiceRunning) },
-            onOrbClick = {
-                if (phase == AssistantPhase.LISTENING) jarvisCore.stopVoiceCommand()
-                else jarvisCore.startVoiceCommand()
-            },
+            onToggleThinkHarder = { jarvisCore.toggleThinkHarder() },
+            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) },
+            onRegenerateMessage = { prompt -> jarvisCore.regenerateLastResponse(prompt) },
+            onOrbClick = { jarvisCore.toggleHandsFreeOrb() },
             onStopSpeech = { jarvisCore.interruptSpeech() },
             onSubmitCommand = { jarvisCore.submitCommand(it) },
             onInspectScreen = { jarvisCore.inspectScreenNow() },
@@ -509,7 +529,8 @@ private fun TabContent(
             onClearMemories = { jarvisCore.clearAllMemories() },
             onAddNote = { title, body -> jarvisCore.addNote(title, body) },
             onDeleteNote = { jarvisCore.deleteNote(it) },
-            onEditMessage = onEditFromHistory
+            onEditMessage = onEditFromHistory,
+            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) }
         )
 
         JarvisTab.TOOLS -> ToolsScreen(

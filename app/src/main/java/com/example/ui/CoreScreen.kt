@@ -3,11 +3,16 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +27,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,21 +39,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +65,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,9 +84,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -94,6 +106,15 @@ import com.example.ui.theme.StatusCoral
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.VoidBlack
 import com.example.ui.theme.adaptiveBodyFont
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private val ChatUserBubbleNavy = Color(0xFF0B1F56)
+private val ChatComposerSurface = Color(0xFF1A1D24)
+private val ChatPopoverSurface = Color(0xFF20242C)
+private val ChatPopoverIconBg = Color(0xFF323741)
 
 @Composable
 fun CoreScreen(
@@ -111,10 +132,15 @@ fun CoreScreen(
     lastToolTrace: List<ToolExecutionResult>,
     pendingMemory: MemorySuggestion?,
     attachedMedia: AttachedMedia?,
+    handsFreeActive: Boolean = false,
+    thinkHarder: Boolean = false,
     draftInput: String? = null,
     onConsumeDraft: () -> Unit = {},
     onEditMessage: (String) -> Unit = {},
     onToggleBgMic: () -> Unit = {},
+    onToggleThinkHarder: () -> Unit = {},
+    onSpeakMessage: (String, String) -> Unit = { _, _ -> },
+    onRegenerateMessage: (String?) -> Unit = {},
     onOrbClick: () -> Unit,
     onStopSpeech: () -> Unit,
     onSubmitCommand: (String) -> Unit,
@@ -128,8 +154,8 @@ fun CoreScreen(
     onDismissError: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
+    var showPlusMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val previewMessages = remember(messages) { messages.takeLast(6) }
 
     LaunchedEffect(draftInput) {
         if (!draftInput.isNullOrBlank()) {
@@ -138,11 +164,17 @@ fun CoreScreen(
         }
     }
 
-    LaunchedEffect(previewMessages.size) {
-        if (previewMessages.isNotEmpty()) {
-            listState.animateScrollToItem(previewMessages.lastIndex)
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
         }
     }
+
+    val orbSize by animateDpAsState(
+        targetValue = if (messages.isEmpty()) 176.dp else 102.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 260f),
+        label = "orb_size"
+    )
 
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_jarvis_backdrop_1798450445344)
@@ -151,14 +183,14 @@ fun CoreScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Atmospheric generated HUD backdrop
+        // Subtle deep dark ChatGPT-inspired backdrop with soft Jarvis glow
         AsyncImage(
             model = R.drawable.img_jarvis_backdrop_1798450445344,
             contentDescription = null,
             placeholder = previewPainter,
             error = previewPainter,
             contentScale = ContentScale.Crop,
-            alpha = 0.62f,
+            alpha = 0.28f,
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -167,9 +199,9 @@ fun CoreScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            VoidBlack.copy(alpha = 0.35f),
-                            VoidBlack.copy(alpha = 0.65f),
-                            VoidBlack.copy(alpha = 0.94f)
+                            Color(0xFF04060B).copy(alpha = 0.72f),
+                            Color(0xFF030509).copy(alpha = 0.88f),
+                            Color(0xFF020306).copy(alpha = 0.96f)
                         )
                     )
                 )
@@ -178,34 +210,41 @@ fun CoreScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top HUD Header
+            // Minimal ChatGPT-style Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 4.dp),
+                    .padding(top = 8.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = settings.assistantName.uppercase(),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val subtitle = buildString {
+                        append(settings.languageMode.label)
+                        if (thinkHarder) append(" • Think harder")
+                    }
                     Text(
-                        text = "WAKE: \"${settings.wakeWord}\" • ${settings.languageMode.label}",
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (thinkHarder) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -220,210 +259,181 @@ fun CoreScreen(
                         )
                     }
                     StatusBadge(
-                        label = phaseLabel(phase),
-                        color = phaseAccentColor(phase)
+                        label = when {
+                            handsFreeActive && phase == AssistantPhase.IDLE -> "MIC ON"
+                            else -> phaseLabel(phase)
+                        },
+                        color = if (handsFreeActive && phase == AssistantPhase.IDLE) StatusEmerald else phaseAccentColor(phase)
                     )
                 }
             }
 
-            // Live Mini Telemetry Strip
-            Row(
+            // Pinned glowing orb stage so user can tap once for latched hands-free ON/OFF anytime
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(top = if (messages.isEmpty()) 8.dp else 0.dp, bottom = 2.dp)
             ) {
-                TelemetryChip(
-                    icon = if (telemetry.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                    text = "${telemetry.batteryPercent}%",
-                    tint = if (telemetry.batteryPercent <= 20) StatusCoral else StatusEmerald
+                JarvisCoreOrb(
+                    phase = phase,
+                    amplitude = amplitude,
+                    sizeDp = orbSize,
+                    handsFreeActive = handsFreeActive,
+                    onClick = onOrbClick
                 )
-                TelemetryChip(
-                    icon = Icons.Rounded.Wifi,
-                    text = telemetry.networkType,
-                    tint = ElectricCyan
-                )
-                TelemetryChip(
-                    icon = Icons.Rounded.Memory,
-                    text = "%.1f GB RAM".format(telemetry.availableRamGb),
-                    tint = NeonViolet
-                )
-                TelemetryChip(
-                    icon = Icons.Rounded.Visibility,
-                    text = if (accessibilityConnected) "Screen Ready" else "Screen Off",
-                    tint = if (accessibilityConnected) StatusEmerald else StatusAmber
-                )
+                AnimatedVisibility(
+                    visible = phase == AssistantPhase.LISTENING || phase == AssistantPhase.SPEAKING || handsFreeActive
+                ) {
+                    AudioWaveformVisualizer(
+                        phase = phase,
+                        amplitude = amplitude,
+                        modifier = Modifier
+                            .padding(horizontal = 36.dp)
+                            .height(22.dp)
+                    )
+                }
+                val liveLine = when {
+                    partialTranscript.isNotBlank() -> partialTranscript
+                    phase == AssistantPhase.THINKING -> statusLine
+                    phase == AssistantPhase.EXECUTING -> statusLine
+                    phase == AssistantPhase.ERROR -> statusLine
+                    handsFreeActive && phase == AssistantPhase.IDLE -> "Hands-free ON • Tap orb to stop"
+                    handsFreeActive && phase == AssistantPhase.LISTENING -> "Listening…"
+                    else -> ""
+                }
+                if (liveLine.isNotBlank() && !liveLine.equals("Completed", ignoreCase = true)) {
+                    Text(
+                        text = liveLine,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = adaptiveBodyFont(liveLine)
+                        ),
+                        color = when {
+                            phase == AssistantPhase.ERROR -> StatusCoral
+                            handsFreeActive -> ElectricCyan
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                    )
+                }
             }
 
-            // Main scrollable response + orb stage
+            // Error banner (transparent error display)
+            if (!errorText.isNullOrBlank()) {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    borderColor = StatusCoral.copy(alpha = 0.6f),
+                    containerColor = StatusCoral.copy(alpha = 0.12f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusCoral,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissError,
+                            modifier = Modifier.testTag("dismiss_error_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Dismiss error",
+                                tint = StatusCoral,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Memory suggestion approval banner
+            if (pendingMemory != null) {
+                Box(modifier = Modifier.padding(vertical = 4.dp)) {
+                    MemoryApprovalBanner(
+                        suggestion = pendingMemory,
+                        onApprove = onApproveMemory,
+                        onDismiss = onDismissMemory
+                    )
+                }
+            }
+
+            // Clean ChatGPT-style conversation stream
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                item(key = "orb_stage") {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        JarvisCoreOrb(
-                            phase = phase,
-                            amplitude = amplitude,
-                            onClick = {
-                                if (isSpeaking) onStopSpeech() else onOrbClick()
-                            }
-                        )
-                        AudioWaveformVisualizer(
-                            phase = phase,
-                            amplitude = amplitude,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
-                        val displayStatus = when {
-                            partialTranscript.isNotBlank() -> partialTranscript
-                            statusLine.isBlank() || statusLine.equals("Completed", ignoreCase = true) -> ""
-                            phase == AssistantPhase.IDLE -> ""
-                            else -> statusLine
-                        }
-                        if (displayStatus.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = displayStatus,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = adaptiveBodyFont(displayStatus)
-                                ),
-                                color = if (phase == AssistantPhase.ERROR) StatusCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Error banner (transparent error surfacing, never silent mock fallback!)
-                if (!errorText.isNullOrBlank()) {
-                    item(key = "error_banner") {
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            borderColor = StatusCoral.copy(alpha = 0.65f),
-                            containerColor = StatusCoral.copy(alpha = 0.12f),
-                            contentPadding = PaddingValues(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = errorText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusCoral,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = onDismissError,
-                                    modifier = Modifier.testTag("dismiss_error_button")
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss error", tint = StatusCoral, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Memory approval banner
-                if (pendingMemory != null) {
-                    item(key = "memory_banner") {
-                        MemoryApprovalBanner(
-                            suggestion = pendingMemory,
-                            onApprove = onApproveMemory,
-                            onDismiss = onDismissMemory
-                        )
-                    }
-                }
-
-                // Live tool execution trace chips
-                if (lastToolTrace.isNotEmpty()) {
-                    item(key = "tool_trace") {
-                        Row(
+                if (messages.isEmpty()) {
+                    item(key = "empty_hints") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            lastToolTrace.forEach { trace ->
-                                val tint = when (trace.status) {
-                                    ExecutionStatus.SUCCESS -> StatusEmerald
-                                    ExecutionStatus.OPENED -> ElectricCyan
-                                    ExecutionStatus.NEEDS_PERMISSION -> StatusAmber
-                                    else -> StatusCoral
-                                }
-                                StatusBadge(
-                                    label = "${trace.toolName} • ${trace.status.name}",
-                                    color = tint
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Quick real Android action chips
-                item(key = "quick_actions") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickCommandPill(Icons.Rounded.CameraAlt, "Camera") {
-                            onQuickTool("open_camera", mapOf("mode" to "photo", "facing" to "rear"))
-                        }
-                        QuickCommandPill(Icons.Rounded.PhotoLibrary, "Gallery") {
-                            onQuickTool("open_gallery", emptyMap())
-                        }
-                        QuickCommandPill(Icons.Rounded.PlayArrow, "YouTube") {
-                            onQuickTool("search_youtube", mapOf("query" to "Bengali song"))
-                        }
-                        QuickCommandPill(Icons.Rounded.Settings, "Wi-Fi") {
-                            onQuickTool("open_settings", mapOf("section" to "wifi"))
-                        }
-                        QuickCommandPill(Icons.Rounded.QrCodeScanner, "Screen AI") {
-                            onInspectScreen()
-                        }
-                    }
-                }
-
-                if (previewMessages.isEmpty()) {
-                    item(key = "empty_hints") {
-                        GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                             Text(
-                                text = "Try speaking or typing in বাংলা or English:",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ElectricCyan
+                                text = "বলুন বা লিখুন — বাংলা বা English",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = adaptiveBodyFont("বাংলা")
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "• \"Open Facebook\" or \"ফেসবুক খোলো\"\n" +
-                                    "• \"Find a Bengali song on YouTube\"\n" +
-                                    "• \"Send my father a WhatsApp saying I'll be home soon\"\n" +
-                                    "• \"Create an alarm for 7:00 AM\"\n" +
-                                    "• \"Jarvis, look at my screen\"",
+                                text = "অরবে একবার চাপ দিলে মাইক চালু থাকবে—বন্ধ না করা পর্যন্ত ব্যাকগ্রাউন্ডেও শুনবে।",
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = adaptiveBodyFont("ফেসবুক")
+                                    fontFamily = adaptiveBodyFont("অরবে")
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 } else {
-                    items(previewMessages, key = { it.id }) { msg ->
+                    itemsIndexed(messages, key = { _, msg -> msg.id }) { idx, msg ->
+                        val precedingUserPrompt = if (msg.role != "user") {
+                            messages.subList(0, idx).lastOrNull { it.role == "user" }?.text
+                        } else null
                         ChatBubble(
                             message = msg,
                             onEditMessage = { text ->
                                 inputText = text
                                 onEditMessage(text)
-                            }
+                            },
+                            onSpeakMessage = onSpeakMessage,
+                            onRegenerate = if (msg.role != "user" && msg.executionStatus != "CANCELLED") {
+                                { onRegenerateMessage(precedingUserPrompt) }
+                            } else null
                         )
+                    }
+                }
+            }
+
+            // Subtle tool execution trace chips only right after a tool runs
+            if (lastToolTrace.isNotEmpty() && phase != AssistantPhase.IDLE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lastToolTrace.forEach { trace ->
+                        val tint = when (trace.status) {
+                            ExecutionStatus.SUCCESS -> StatusEmerald
+                            ExecutionStatus.OPENED -> ElectricCyan
+                            ExecutionStatus.NEEDS_PERMISSION -> StatusAmber
+                            else -> StatusCoral
+                        }
+                        StatusBadge(label = "${trace.toolName} • ${trace.status.name}", color = tint)
                     }
                 }
             }
@@ -435,8 +445,8 @@ fun CoreScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 6.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(16.dp),
+                        color = ChatComposerSurface,
                         border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
                     ) {
                         Row(
@@ -461,262 +471,564 @@ fun CoreScreen(
                 }
             }
 
-            // Floating Command Composer
-            Surface(
+            // Floating ChatGPT-style Pill Composer ([ + ]  Ask Jarvis  [ Mic / Send ])
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 10.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f))
+                    .padding(top = 4.dp, bottom = 10.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onLaunchPhotoPicker,
-                        modifier = Modifier.testTag("attach_photo_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.PhotoLibrary,
-                            contentDescription = stringResource(R.string.action_attach),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onLaunchDocPicker,
-                        modifier = Modifier.testTag("attach_doc_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.AttachFile,
-                            contentDescription = "Open PDF or document",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                stringResource(R.string.input_placeholder),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = adaptiveBodyFont("বাংলা")
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("command_text_input"),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontFamily = adaptiveBodyFont(inputText)
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            if (inputText.isNotBlank() || attachedMedia != null) {
-                                onSubmitCommand(inputText)
-                                inputText = ""
-                            }
-                        })
-                    )
-                    if (inputText.isNotBlank() || attachedMedia != null) {
-                        IconButton(
-                            onClick = {
-                                onSubmitCommand(inputText)
-                                inputText = ""
-                            },
-                            modifier = Modifier
-                                .background(ElectricCyan, CircleShape)
-                                .testTag("send_command_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = stringResource(R.string.action_send),
-                                tint = VoidBlack,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onOrbClick,
-                            modifier = Modifier
-                                .background(ElectricCyan.copy(alpha = 0.18f), CircleShape)
-                                .testTag("mic_composer_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Mic,
-                                contentDescription = stringResource(R.string.action_speak),
-                                tint = ElectricCyan,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelemetryChip(icon: ImageVector, text: String, tint: Color) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-@Composable
-private fun QuickCommandPill(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("quick_pill_${label.lowercase().replace(' ', '_')}"),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-@Composable
-fun ChatBubble(
-    message: ConversationMessageEntity,
-    onEditMessage: ((String) -> Unit)? = null
-) {
-    val context = LocalContext.current
-    val isUser = message.role == "user"
-    val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val containerColor = when {
-        isUser -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-        message.executionStatus == "FAILED" -> StatusCoral.copy(alpha = 0.14f)
-        else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    }
-    val borderColor = when {
-        isUser -> ElectricCyan.copy(alpha = 0.35f)
-        message.executionStatus == "FAILED" -> StatusCoral.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-    }
-
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
-            ),
-            color = containerColor,
-            border = BorderStroke(1.dp, borderColor)
-        ) {
-            Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 2.dp)) {
-                SelectionContainer {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = adaptiveBodyFont(message.text)
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-                Row(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    shape = RoundedCornerShape(28.dp),
+                    color = ChatComposerSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            handsFreeActive -> ElectricCyan.copy(alpha = 0.65f)
+                            thinkHarder -> NeonViolet.copy(alpha = 0.55f)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        }
+                    )
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!message.executionStatus.isNullOrBlank()) {
-                            val badgeColor = when (message.executionStatus) {
-                                "SUCCESS" -> StatusEmerald
-                                "OPENED" -> ElectricCyan
-                                "FAILED" -> StatusCoral
-                                "CANCELLED" -> StatusAmber
-                                else -> NeonViolet
-                            }
-                            StatusBadge(label = message.executionStatus, color = badgeColor)
-                        }
-                        if (!message.toolSummary.isNullOrBlank()) {
-                            Text(
-                                text = message.toolSummary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isUser && onEditMessage != null) {
+                        Box {
                             IconButton(
-                                onClick = { onEditMessage(message.text) },
-                                modifier = Modifier.testTag("edit_message_button_${message.id}")
+                                onClick = { showPlusMenu = true },
+                                modifier = Modifier.testTag("plus_menu_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Edit and resend message",
-                                    tint = ElectricCyan.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(16.dp)
+                                    Icons.Rounded.Add,
+                                    contentDescription = "More tools and attachments",
+                                    tint = if (thinkHarder) ElectricCyan else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+
+                            // ChatGPT-style floating attachment & tools menu
+                            DropdownMenu(
+                                expanded = showPlusMenu,
+                                onDismissRequest = { showPlusMenu = false },
+                                offset = DpOffset(x = 0.dp, y = (-8).dp),
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = ChatPopoverSurface
+                            ) {
+                                PopoverMenuItem(
+                                    icon = Icons.Rounded.CameraAlt,
+                                    label = "Camera",
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onQuickTool("open_camera", mapOf("mode" to "photo", "facing" to "rear"))
+                                    }
+                                )
+                                PopoverMenuItem(
+                                    icon = Icons.Rounded.PhotoLibrary,
+                                    label = "Photos",
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onLaunchPhotoPicker()
+                                    }
+                                )
+                                PopoverMenuItem(
+                                    icon = Icons.Rounded.AttachFile,
+                                    label = "Files",
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onLaunchDocPicker()
+                                    }
+                                )
+                                PopoverMenuItem(
+                                    icon = Icons.Rounded.Visibility,
+                                    label = "Screen AI",
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onInspectScreen()
+                                    }
+                                )
+                                PopoverMenuItem(
+                                    icon = Icons.Rounded.Speed,
+                                    label = "Think harder",
+                                    highlighted = thinkHarder,
+                                    trailingCheck = thinkHarder,
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onToggleThinkHarder()
+                                    }
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Jarvis message", message.text))
-                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(
+                                    text = if (thinkHarder) "Ask ${settings.assistantName} (Deep)…" else "Ask ${settings.assistantName}…",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = adaptiveBodyFont("বাংলা")
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
-                            modifier = Modifier.testTag("copy_message_button_${message.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy message",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("command_text_input"),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFamily = adaptiveBodyFont(inputText)
+                            ),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                if (inputText.isNotBlank() || attachedMedia != null) {
+                                    onSubmitCommand(inputText)
+                                    inputText = ""
+                                }
+                            })
+                        )
+
+                        if (inputText.isNotBlank() || attachedMedia != null) {
+                            IconButton(
+                                onClick = {
+                                    onSubmitCommand(inputText)
+                                    inputText = ""
+                                },
+                                modifier = Modifier
+                                    .background(Color.White, CircleShape)
+                                    .testTag("send_command_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send command",
+                                    tint = VoidBlack,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onOrbClick,
+                                modifier = Modifier
+                                    .background(
+                                        if (handsFreeActive) ElectricCyan else Color.Transparent,
+                                        CircleShape
+                                    )
+                                    .testTag("mic_composer_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Mic,
+                                    contentDescription = if (handsFreeActive) "Stop hands-free listening" else "Start hands-free listening",
+                                    tint = if (handsFreeActive) VoidBlack else Color.White,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PopoverMenuItem(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    trailingCheck: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .widthIn(min = 210.dp)
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(
+                    if (highlighted) ElectricCyan.copy(alpha = 0.22f) else ChatPopoverIconBg,
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) ElectricCyan else Color.White,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = if (highlighted) ElectricCyan else Color.White,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailingCheck) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Active",
+                tint = ElectricCyan,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ChatBubble(
+    message: ConversationMessageEntity,
+    onEditMessage: ((String) -> Unit)? = null,
+    onSpeakMessage: ((String, String) -> Unit)? = null,
+    onRegenerate: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val isUser = message.role == "user"
+    val isFailed = message.executionStatus == "FAILED"
+    var showMenu by remember { mutableStateOf(false) }
+    var showSelectDialog by remember { mutableStateOf(false) }
+
+    val copyAction = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Jarvis message", message.text))
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+    val shareAction: () -> Unit = {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message.text)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Share message"))
+        }
+        Unit
+    }
+
+    if (isUser) {
+        // ChatGPT-style compact right-aligned pill bubble with tap/long-press floating menu
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Box {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(min = 52.dp, max = 300.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .combinedClickable(
+                            onClick = { showMenu = true },
+                            onLongClick = { showMenu = true }
+                        )
+                        .testTag("user_bubble_${message.id}"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = ChatUserBubbleNavy
+                ) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = adaptiveBodyFont(message.text)
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = ChatPopoverSurface
+                ) {
+                    Text(
+                        text = formatMessageTimestamp(message.timestamp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    ChatContextMenuItem(Icons.Rounded.ContentCopy, "Copy") {
+                        showMenu = false
+                        copyAction()
+                    }
+                    ChatContextMenuItem(Icons.Rounded.Article, "Select text") {
+                        showMenu = false
+                        showSelectDialog = true
+                    }
+                    if (onEditMessage != null) {
+                        ChatContextMenuItem(Icons.Rounded.Edit, "Edit message") {
+                            showMenu = false
+                            onEditMessage(message.text)
+                        }
+                    }
+                    ChatContextMenuItem(Icons.Rounded.Share, "Share prompt") {
+                        showMenu = false
+                        shareAction()
+                    }
+                }
+            }
+        }
+    } else {
+        // ChatGPT-style clean borderless left-aligned assistant response + horizontal action bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 12.dp)
+        ) {
+            if (isFailed) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StatusCoral.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, StatusCoral.copy(alpha = 0.5f))
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = adaptiveBodyFont(message.text)
+                            ),
+                            color = StatusCoral,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            } else {
+                SelectionContainer {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = adaptiveBodyFont(message.text)
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (!message.toolSummary.isNullOrBlank() || (!message.executionStatus.isNullOrBlank() && message.executionStatus != "SUCCESS")) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!message.executionStatus.isNullOrBlank()) {
+                        val badgeColor = when (message.executionStatus) {
+                            "SUCCESS" -> StatusEmerald
+                            "OPENED" -> ElectricCyan
+                            "FAILED" -> StatusCoral
+                            "CANCELLED" -> StatusAmber
+                            else -> NeonViolet
+                        }
+                        StatusBadge(label = message.executionStatus, color = badgeColor)
+                    }
+                    if (!message.toolSummary.isNullOrBlank()) {
+                        Text(
+                            text = message.toolSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Compact ChatGPT-style action row underneath assistant text (48.dp touch targets preserved)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 2.dp)
+            ) {
+                IconButton(
+                    onClick = copyAction,
+                    modifier = Modifier.testTag("copy_message_button_${message.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy reply",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (onSpeakMessage != null && !isFailed) {
+                    IconButton(
+                        onClick = { onSpeakMessage(message.text, message.language) },
+                        modifier = Modifier.testTag("speak_message_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = "Read aloud",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = shareAction,
+                    modifier = Modifier.testTag("share_message_button_${message.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share reply",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (onRegenerate != null) {
+                    IconButton(
+                        onClick = onRegenerate,
+                        modifier = Modifier.testTag("regenerate_message_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Regenerate reply",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = { showMenu = true },
+                        modifier = Modifier.testTag("more_message_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = ChatPopoverSurface
+                    ) {
+                        Text(
+                            text = formatMessageTimestamp(message.timestamp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        ChatContextMenuItem(Icons.Rounded.ContentCopy, "Copy") {
+                            showMenu = false
+                            copyAction()
+                        }
+                        ChatContextMenuItem(Icons.Rounded.Article, "Select text") {
+                            showMenu = false
+                            showSelectDialog = true
+                        }
+                        if (onSpeakMessage != null && !isFailed) {
+                            ChatContextMenuItem(Icons.AutoMirrored.Rounded.VolumeUp, "Read aloud") {
+                                showMenu = false
+                                onSpeakMessage(message.text, message.language)
+                            }
+                        }
+                        ChatContextMenuItem(Icons.Rounded.Share, "Share") {
+                            showMenu = false
+                            shareAction()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSelectDialog) {
+        AlertDialog(
+            onDismissRequest = { showSelectDialog = false },
+            containerColor = ChatPopoverSurface,
+            title = { Text("Select text", color = Color.White) },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = adaptiveBodyFont(message.text)
+                        ),
+                        color = Color.White
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        copyAction()
+                        showSelectDialog = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Copy all", color = ElectricCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSelectDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChatContextMenuItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .widthIn(min = 196.dp)
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(19.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = Color.White
+        )
+    }
+}
+
+private fun formatMessageTimestamp(timestampMs: Long): String {
+    val cal = Calendar.getInstance()
+    val nowDay = cal.get(Calendar.DAY_OF_YEAR)
+    val nowYear = cal.get(Calendar.YEAR)
+    cal.timeInMillis = timestampMs
+    val msgDay = cal.get(Calendar.DAY_OF_YEAR)
+    val msgYear = cal.get(Calendar.YEAR)
+    val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs))
+    return if (msgYear == nowYear && msgDay == nowDay) {
+        "Today, $timeFmt"
+    } else {
+        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(timestampMs))
     }
 }
