@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +91,8 @@ fun BuilderScreen(
     onReadProjectFile: (SavedProject, String) -> String,
     onShareProjectZip: (SavedProject) -> Unit,
     onDeleteProject: (SavedProject) -> Unit,
+    onUploadZipForApk: () -> Unit,
+    onPushProjectToGitHub: (SavedProject) -> Unit,
     onGenerateTermuxCmd: (String) -> Unit,
     onRunTermuxCmd: (String) -> Unit
 ) {
@@ -161,6 +165,42 @@ fun BuilderScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "upload_zip_apk") {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Upload ANY Code ZIP → Build APK",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Supports Android, Flutter, Web HTML/CSS/JS, Python & Node. Auto-wraps & prepares GitHub Actions APK workflow.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = onUploadZipForApk,
+                            enabled = !builderBusy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("builder_upload_zip_btn")
+                        ) {
+                            Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Select .ZIP File & Prepare APK")
+                        }
+                    }
+                }
+
                 item(key = "generator_form") {
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         Text(
@@ -299,13 +339,15 @@ fun BuilderScreen(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
-                                    Text("View Code Files")
+                                    Text("View Code")
                                 }
                                 Button(
-                                    onClick = { onShareProjectZip(proj) },
+                                    onClick = { onPushProjectToGitHub(proj) },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
-                                    Text("Export ZIP")
+                                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Build APK")
                                 }
                             }
                         }

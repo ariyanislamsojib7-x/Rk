@@ -3,6 +3,7 @@ package com.example.core
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -36,6 +37,7 @@ import com.example.services.ForegroundAssistantService
 import com.example.services.JarvisNotificationListenerService
 import com.example.services.LiveWeather
 import com.example.services.NotificationDigest
+import com.example.services.WeatherCityPreset
 import com.example.services.WeatherService
 import com.example.ui.theme.AppThemeId
 import com.example.tools.AndroidDeviceController
@@ -352,15 +354,33 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun refreshWeather() {
         viewModelScope.launch {
             val s = settings.value
-            val w = WeatherService.fetchCurrentWeather(s.weatherCity, s.weatherLat, s.weatherLon)
+            val w = WeatherService.fetchCurrentWeather(
+                city = s.weatherCity,
+                country = s.weatherCountry,
+                lat = s.weatherLat,
+                lon = s.weatherLon,
+                fallbackTimezone = s.weatherTimezone
+            )
             if (w != null) _liveWeather.value = w
         }
     }
 
-    fun selectWeatherCity(city: String, lat: Double, lon: Double) {
+    fun selectWeatherCity(preset: WeatherCityPreset) {
         viewModelScope.launch {
-            settingsManager.updateWeatherCity(city, lat, lon)
-            val w = WeatherService.fetchCurrentWeather(city, lat, lon)
+            settingsManager.updateWeatherCity(
+                city = preset.name,
+                country = preset.country,
+                lat = preset.lat,
+                lon = preset.lon,
+                timezone = preset.timezone
+            )
+            val w = WeatherService.fetchCurrentWeather(
+                city = preset.name,
+                country = preset.country,
+                lat = preset.lat,
+                lon = preset.lon,
+                fallbackTimezone = preset.timezone
+            )
             if (w != null) _liveWeather.value = w
         }
     }
@@ -407,6 +427,30 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val res = projectBuilder.exportAndShareZip(project)
         res.onFailure {
             _systemEvents.tryEmit(SystemEvent.ShowToast("ZIP export failed: ${it.localizedMessage}"))
+        }
+    }
+
+    fun importZipProject(uri: Uri, displayName: String) {
+        if (_builderBusy.value) return
+        viewModelScope.launch {
+            _builderBusy.value = true
+            _builderError.value = null
+            _builderStatus.value = "Reading \"$displayName\"…"
+            val result = projectBuilder.importZipForApkBuild(uri, displayName) { progress ->
+                _builderStatus.value = progress
+            }
+            _builderBusy.value = false
+            result.fold(
+                onSuccess = { (saved, detectedType) ->
+                    _builderStatus.value = "Imported \"$displayName\" ($detectedType) — ${saved.files.size} files ready for APK build!"
+                    refreshSavedProjects()
+                    _systemEvents.tryEmit(SystemEvent.ShowToast("Imported $detectedType project (${saved.files.size} files). Tap Build APK!"))
+                },
+                onFailure = { err ->
+                    _builderError.value = err.localizedMessage ?: "Failed to import ZIP archive."
+                    _builderStatus.value = ""
+                }
+            )
         }
     }
 
@@ -625,7 +669,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         lastWakeTimeMs = now
 
         val remaining = stripWakePhrase(cleaned)
-        if (remaining.length >= 2) {
+        if (_handsFreeActive.value && !appInForeground) {
+            val command = remaining.ifBlank { cleaned }
+            if (command.length >= 2) {
+                _activeStatusLine.value = command
+                submitCommand(command)
+            }
+        } else if (remaining.length >= 2) {
             _activeStatusLine.value = remaining
             submitCommand(remaining)
         } else if (appInForeground) {
@@ -1414,6 +1464,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     ) {
         val s = settings.value
         stopAllSpeech()
+        ForegroundAssistantService.setPaused(true)
         _phase.value = AssistantPhase.SPEAKING
         _activeStatusLine.value = ""
 
@@ -1421,8 +1472,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _geminiSpeaking.value = false
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
-            if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(320L)
+            if (!appInForeground && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+                ForegroundAssistantService.setPaused(false)
+            } else if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
+                scheduleNextListen(280L)
             }
         }
 
@@ -1648,6 +1701,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _activeStatusLine.value = ""
             // Instant local device TTS for zero-lag spoken confirmations!
             stopAllSpeech()
+            ForegroundAssistantService.setPaused(true)
             _phase.value = AssistantPhase.SPEAKING
             val s = settings.value
             ttsManager.speak(
@@ -1660,7 +1714,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 onDone = {
                     _phase.value = AssistantPhase.IDLE
                     _activeStatusLine.value = ""
-                    if (_handsFreeActive.value || sessionContinuousActive) {
+                    if (!appInForeground && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+                        ForegroundAssistantService.setPaused(false)
+                    } else if (_handsFreeActive.value || sessionContinuousActive) {
                         scheduleNextListen(220L)
                     }
                 }

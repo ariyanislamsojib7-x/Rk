@@ -140,6 +140,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var currentScreen by rememberSaveable { mutableStateOf(TaspiyaScreen.HOME) }
     var pickingProfilePhoto by rememberSaveable { mutableStateOf(false) }
+    var pickingZipForApk by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = drawerState.isOpen || currentScreen != TaspiyaScreen.HOME) {
         if (drawerState.isOpen) {
@@ -244,23 +245,29 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val docPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
+        val forZipBuild = pickingZipForApk
+        pickingZipForApk = false
         if (uri != null) {
-            val name = resolveDisplayName(context, uri) ?: "Selected Document"
-            jarvisCore.setAttachedMedia(
-                AttachedMedia(
-                    label = name,
-                    mimeType = context.contentResolver.getType(uri) ?: "application/pdf",
-                    uriString = uri.toString()
+            val name = resolveDisplayName(context, uri) ?: if (forZipBuild) "project.zip" else "Selected Document"
+            if (forZipBuild) {
+                jarvisCore.importZipProject(uri, name)
+            } else {
+                jarvisCore.setAttachedMedia(
+                    AttachedMedia(
+                        label = name,
+                        mimeType = context.contentResolver.getType(uri) ?: "application/pdf",
+                        uriString = uri.toString()
+                    )
                 )
-            )
-            runCatching {
-                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/pdf")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/pdf")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(viewIntent)
+                }.onFailure {
+                    Toast.makeText(context, "Attached $name (no viewer installed to open directly).", Toast.LENGTH_SHORT).show()
                 }
-                context.startActivity(viewIntent)
-            }.onFailure {
-                Toast.makeText(context, "Attached $name (no viewer installed to open directly).", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -318,7 +325,13 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .then(
+                    if (currentScreen != TaspiyaScreen.HOME) {
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    } else {
+                        Modifier
+                    }
+                )
                 .imePadding(),
             color = MaterialTheme.colorScheme.background
         ) {
@@ -334,7 +347,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onOpenBuilder = { currentScreen = TaspiyaScreen.BUILDER },
                     onOpenCamera = openCameraVision,
                     onToggleMic = { jarvisCore.toggleHandsFreeOrb() },
-                    onSelectCity = { city, lat, lon -> jarvisCore.selectWeatherCity(city, lat, lon) }
+                    onSelectCity = { preset -> jarvisCore.selectWeatherCity(preset) }
                 )
 
                 TaspiyaScreen.CHAT -> Column(modifier = Modifier.fillMaxSize()) {
@@ -410,6 +423,19 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     },
                     onShareProjectZip = { proj -> jarvisCore.shareSavedProjectZip(proj) },
                     onDeleteProject = { proj -> jarvisCore.deleteSavedProject(proj) },
+                    onUploadZipForApk = {
+                        pickingZipForApk = true
+                        docPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                    },
+                    onPushProjectToGitHub = { proj ->
+                        if (settings.githubToken.isNotBlank() && settings.githubSelectedRepo.isNotBlank()) {
+                            jarvisCore.pushProjectToGitHub(proj)
+                            currentScreen = TaspiyaScreen.GITHUB
+                        } else {
+                            currentScreen = TaspiyaScreen.GITHUB
+                            Toast.makeText(context, "Connect a GitHub repository first to build your APK.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onGenerateTermuxCmd = { goal -> jarvisCore.generateTermuxCommand(goal) },
                     onRunTermuxCmd = { cmd -> jarvisCore.runTermuxCommand(cmd) }
                 )

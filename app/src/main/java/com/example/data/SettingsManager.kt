@@ -69,6 +69,8 @@ data class AssistantSettings(
     val themeId: AppThemeId = AppThemeId.AURORA_GALAXY,
     // Weather
     val weatherCity: String = "Dhaka",
+    val weatherCountry: String = "Bangladesh",
+    val weatherTimezone: String = "Asia/Dhaka",
     val weatherLat: Double = 23.8103,
     val weatherLon: Double = 90.4125,
     // AI provider / optional backup keys
@@ -127,6 +129,8 @@ class SettingsManager(private val context: Context) {
         val PREFERRED_VOICE_NAME = stringPreferencesKey("preferred_voice_name")
         val THEME_ID = stringPreferencesKey("theme_id")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
+        val WEATHER_COUNTRY = stringPreferencesKey("weather_country")
+        val WEATHER_TZ = stringPreferencesKey("weather_timezone")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val AI_PROVIDER = stringPreferencesKey("ai_provider")
@@ -188,6 +192,8 @@ class SettingsManager(private val context: Context) {
                 AppThemeId.valueOf(prefs[Keys.THEME_ID] ?: d.themeId.name)
             }.getOrDefault(d.themeId),
             weatherCity = prefs[Keys.WEATHER_CITY] ?: d.weatherCity,
+            weatherCountry = prefs[Keys.WEATHER_COUNTRY] ?: d.weatherCountry,
+            weatherTimezone = prefs[Keys.WEATHER_TZ] ?: d.weatherTimezone,
             weatherLat = prefs[Keys.WEATHER_LAT] ?: d.weatherLat,
             weatherLon = prefs[Keys.WEATHER_LON] ?: d.weatherLon,
             aiProvider = runCatching {
@@ -244,9 +250,17 @@ class SettingsManager(private val context: Context) {
     suspend fun updatePersonalityNote(note: String) = editString(Keys.PERSONALITY, note.trim().take(280))
     suspend fun updatePreferredVoiceName(voiceName: String) = editString(Keys.PREFERRED_VOICE_NAME, voiceName.trim())
 
-    suspend fun updateWeatherCity(city: String, lat: Double, lon: Double) {
+    suspend fun updateWeatherCity(
+        city: String,
+        country: String,
+        lat: Double,
+        lon: Double,
+        timezone: String
+    ) {
         context.jarvisDataStore.edit {
             it[Keys.WEATHER_CITY] = city.trim().ifEmpty { "Dhaka" }
+            it[Keys.WEATHER_COUNTRY] = country.trim().ifEmpty { "Bangladesh" }
+            it[Keys.WEATHER_TZ] = timezone.trim().ifEmpty { "Asia/Dhaka" }
             it[Keys.WEATHER_LAT] = lat
             it[Keys.WEATHER_LON] = lon
         }
