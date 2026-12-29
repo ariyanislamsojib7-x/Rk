@@ -235,9 +235,92 @@ class JarvisAccessibilityService : AccessibilityService() {
             "recents", "recent", "apps" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "power_dialog", "power" -> GLOBAL_ACTION_POWER_DIALOG
+            "split_screen", "split" -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+            "lock_screen", "lock" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                GLOBAL_ACTION_LOCK_SCREEN
+            } else return false
+            "screenshot", "capture" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                GLOBAL_ACTION_TAKE_SCREENSHOT
+            } else return false
             else -> return false
         }
         return performGlobalAction(globalAction)
+    }
+
+    fun performSwipe(direction: String): Boolean {
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels.toFloat().coerceAtLeast(300f)
+        val h = metrics.heightPixels.toFloat().coerceAtLeast(500f)
+        val (sx, sy, ex, ey) = when (direction.lowercase()) {
+            "up", "next" -> arrayOf(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.24f)
+            "down", "prev", "previous" -> arrayOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.80f)
+            "left" -> arrayOf(w * 0.84f, h * 0.5f, w * 0.16f, h * 0.5f)
+            "right" -> arrayOf(w * 0.16f, h * 0.5f, w * 0.84f, h * 0.5f)
+            else -> arrayOf(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.24f)
+        }
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun tapByPercent(xPercent: Float, yPercent: Float): Boolean {
+        val metrics = resources.displayMetrics
+        val x = (xPercent.coerceIn(0f, 100f) / 100f) * metrics.widthPixels.toFloat()
+        val y = (yPercent.coerceIn(0f, 100f) / 100f) * metrics.heightPixels.toFloat()
+        return tapCoordinate(x, y)
+    }
+
+    fun longPressElementByLabel(labelQuery: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val target = labelQuery.trim().lowercase()
+        if (target.isEmpty() || sensitiveKeywords.any { target.contains(it) }) return false
+
+        fun findAndLongPress(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null || node.isPassword) return false
+            val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").lowercase()
+            if (label.contains(target)) {
+                var current: AccessibilityNodeInfo? = node
+                while (current != null) {
+                    if (current.isLongClickable) {
+                        return current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+                    }
+                    current = current.parent
+                }
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0) {
+                    val path = Path().apply { moveTo(rect.centerX().toFloat(), rect.centerY().toFloat()) }
+                    val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
+                    return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (findAndLongPress(node.getChild(i))) return true
+            }
+            return false
+        }
+
+        return findAndLongPress(root)
+    }
+
+    fun pressEnterOrSend(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        // Try IME Enter on focused editable field first
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return true
+            }
+        }
+        // Fallback: click common Send / Search / Submit labels
+        for (keyword in listOf("send", "search", "submit", "পাঠান", "খুঁজুন")) {
+            if (tapElementByLabel(keyword)) return true
+        }
+        return false
     }
 
     private fun tapCoordinate(x: Float, y: Float): Boolean {

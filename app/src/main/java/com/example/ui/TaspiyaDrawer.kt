@@ -78,6 +78,7 @@ enum class TaspiyaScreen {
     AUTOMATION,
     REMINDERS,
     EXPENSES,
+    GITHUB,
     SETTINGS
 }
 
@@ -121,7 +122,7 @@ fun TaspiyaDrawerContent(
                     val avatarModel: Any = if (photoFile != null && photoFile.exists()) {
                         Uri.fromFile(photoFile)
                     } else {
-                        R.drawable.img_taspiya_companion_1798488499191
+                        R.drawable.taspiya_home_hero
                     }
                     AsyncImage(
                         model = avatarModel,
@@ -186,6 +187,9 @@ fun TaspiyaDrawerContent(
                     }
                     DrawerItem(Icons.Rounded.Terminal, Color(0xFF14B8A6), "Termux & Shell Lab", currentScreen == TaspiyaScreen.TERMUX) {
                         onNavigate(TaspiyaScreen.TERMUX)
+                    }
+                    DrawerItem(Icons.Rounded.Code, Color(0xFF38BDF8), "GitHub Connect & Push", currentScreen == TaspiyaScreen.GITHUB) {
+                        onNavigate(TaspiyaScreen.GITHUB)
                     }
                     DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), "Camera Vision", false) {
                         onOpenCamera()

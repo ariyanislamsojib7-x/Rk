@@ -10,6 +10,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.accessibility.AccessibilityController
 import com.example.accessibility.ScreenUnderstanding
 import com.example.ai.GeminiService
+import com.example.builder.GitHubBridge
+import com.example.builder.GitHubRepo
+import com.example.builder.GitHubWorkflowRun
 import com.example.builder.ProjectBuilderService
 import com.example.builder.ProjectTemplate
 import com.example.builder.SavedProject
@@ -103,6 +106,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val geminiService = GeminiService()
     val projectBuilder = ProjectBuilderService(appContext)
     val termuxBridge = TermuxBridge(appContext)
+    val gitHubBridge = GitHubBridge()
     val screenUnderstanding = ScreenUnderstanding(accessibilityController, geminiService)
     val voiceService = VoiceRecognitionService(appContext)
     val ttsManager = TextToSpeechManager(appContext)
@@ -192,6 +196,21 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     private val _termuxStatus = MutableStateFlow("")
     val termuxStatus: StateFlow<String> = _termuxStatus.asStateFlow()
+
+    private val _githubRepos = MutableStateFlow<List<GitHubRepo>>(emptyList())
+    val githubRepos: StateFlow<List<GitHubRepo>> = _githubRepos.asStateFlow()
+
+    private val _githubRuns = MutableStateFlow<List<GitHubWorkflowRun>>(emptyList())
+    val githubRuns: StateFlow<List<GitHubWorkflowRun>> = _githubRuns.asStateFlow()
+
+    private val _githubBusy = MutableStateFlow(false)
+    val githubBusy: StateFlow<Boolean> = _githubBusy.asStateFlow()
+
+    private val _githubStatus = MutableStateFlow("")
+    val githubStatus: StateFlow<String> = _githubStatus.asStateFlow()
+
+    private val _githubError = MutableStateFlow<String?>(null)
+    val githubError: StateFlow<String?> = _githubError.asStateFlow()
 
     val accessibilityConnected: StateFlow<Boolean> = accessibilityController.isConnected
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
@@ -395,6 +414,113 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         projectBuilder.readFile(project, relativePath)
 
     fun isTermuxInstalled(): Boolean = termuxBridge.isTermuxInstalled()
+
+    fun connectGitHub(token: String) {
+        if (_githubBusy.value) return
+        viewModelScope.launch {
+            _githubBusy.value = true
+            _githubError.value = null
+            _githubStatus.value = "Verifying GitHub token…"
+            val userRes = gitHubBridge.verifyAccount(token)
+            userRes.fold(
+                onSuccess = { user ->
+                    settingsManager.updateGitHubSession(token, user.login, user.avatarUrl)
+                    _githubStatus.value = "Connected as @${user.login}"
+                    val reposRes = gitHubBridge.listRepos(token)
+                    reposRes.onSuccess { _githubRepos.value = it }
+                    _githubBusy.value = false
+                },
+                onFailure = { err ->
+                    _githubBusy.value = false
+                    _githubStatus.value = ""
+                    _githubError.value = err.localizedMessage ?: "GitHub connection failed."
+                }
+            )
+        }
+    }
+
+    fun disconnectGitHub() {
+        viewModelScope.launch {
+            settingsManager.clearGitHubSession()
+            _githubRepos.value = emptyList()
+            _githubRuns.value = emptyList()
+            _githubStatus.value = "Disconnected from GitHub."
+            _githubError.value = null
+        }
+    }
+
+    fun refreshGitHubRepos() {
+        val token = settings.value.githubToken
+        if (token.isBlank() || _githubBusy.value) return
+        viewModelScope.launch {
+            _githubBusy.value = true
+            _githubError.value = null
+            gitHubBridge.listRepos(token).fold(
+                onSuccess = {
+                    _githubRepos.value = it
+                    _githubStatus.value = "Loaded ${it.size} repositories."
+                },
+                onFailure = { _githubError.value = it.localizedMessage }
+            )
+            _githubBusy.value = false
+        }
+    }
+
+    fun selectGitHubRepo(repo: GitHubRepo) {
+        viewModelScope.launch {
+            settingsManager.updateGitHubSelectedRepo(repo.fullName)
+            _githubStatus.value = "Selected ${repo.fullName}"
+            refreshGitHubRuns()
+        }
+    }
+
+    fun createGitHubRepo(name: String, isPrivate: Boolean) {
+        val token = settings.value.githubToken
+        if (token.isBlank() || _githubBusy.value) return
+        viewModelScope.launch {
+            _githubBusy.value = true
+            _githubError.value = null
+            gitHubBridge.createRepo(token, name, isPrivate).fold(
+                onSuccess = { repo ->
+                    settingsManager.updateGitHubSelectedRepo(repo.fullName)
+                    _githubRepos.value = listOf(repo) + _githubRepos.value
+                    _githubStatus.value = "Created & selected ${repo.fullName}"
+                },
+                onFailure = { _githubError.value = it.localizedMessage }
+            )
+            _githubBusy.value = false
+        }
+    }
+
+    fun pushProjectToGitHub(project: SavedProject) {
+        val s = settings.value
+        if (s.githubToken.isBlank() || s.githubSelectedRepo.isBlank() || _githubBusy.value) return
+        viewModelScope.launch {
+            _githubBusy.value = true
+            _githubError.value = null
+            gitHubBridge.pushProject(s.githubToken, s.githubSelectedRepo, project) { msg ->
+                _githubStatus.value = msg
+            }.fold(
+                onSuccess = { count ->
+                    _githubStatus.value = "Pushed $count files to ${s.githubSelectedRepo}! GitHub Actions will build your APK."
+                    _systemEvents.tryEmit(SystemEvent.ShowToast("Pushed $count files to GitHub!"))
+                    refreshGitHubRuns()
+                },
+                onFailure = { _githubError.value = it.localizedMessage }
+            )
+            _githubBusy.value = false
+        }
+    }
+
+    fun refreshGitHubRuns() {
+        val s = settings.value
+        if (s.githubToken.isBlank() || s.githubSelectedRepo.isBlank()) return
+        viewModelScope.launch {
+            gitHubBridge.listWorkflowRuns(s.githubToken, s.githubSelectedRepo).onSuccess {
+                _githubRuns.value = it
+            }
+        }
+    }
 
     fun generateTermuxCommand(goal: String) {
         if (goal.isBlank() || _termuxBusy.value) return
@@ -721,6 +847,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
         val displayPrompt = text.ifEmpty { "Please analyze this attached image (${media?.label.orEmpty()})." }
         lastUserPrompt = displayPrompt
+
+        // Ultra-fast local execution for direct phone-control voice commands (<15ms, zero network wait!)
+        if (media?.bitmap == null && tryExecuteInstantLocalCommand(displayPrompt)) {
+            return
+        }
 
         viewModelScope.launch {
             _phase.value = AssistantPhase.THINKING
@@ -1401,6 +1532,142 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updatePersonality(note: String) = viewModelScope.launch { settingsManager.updatePersonalityNote(note) }
     fun updateTtsRate(rate: Float) = viewModelScope.launch { settingsManager.updateTtsRate(rate) }
     fun updateTtsPitch(pitch: Float) = viewModelScope.launch { settingsManager.updateTtsPitch(pitch) }
+    fun setInstantVoiceMode(enabled: Boolean) = viewModelScope.launch { settingsManager.setInstantVoiceMode(enabled) }
+
+    private fun tryExecuteInstantLocalCommand(rawText: String): Boolean {
+        val q = rawText.trim().lowercase()
+        val isBn = containsBengali(rawText)
+
+        val match: Pair<ToolExecutionResult, String>? = when {
+            q in listOf("home", "go home", "হোম", "হোমে যাও", "হোম স্ক্রিন") ->
+                accessibilityController.systemNav("home") to (if (isBn) "হোম স্ক্রিনে যাচ্ছি।" else "Going home.")
+            q in listOf("back", "go back", "ব্যাক", "পিছনে", "পিছনে যাও") ->
+                accessibilityController.systemNav("back") to (if (isBn) "পিছনে যাচ্ছি।" else "Going back.")
+            q in listOf("recents", "recent apps", "রিসেন্ট", "রিসেন্ট অ্যাপ") ->
+                accessibilityController.systemNav("recents") to (if (isBn) "রিসেন্ট অ্যাপ দেখাচ্ছি।" else "Opening recents.")
+            q in listOf("notifications", "open notifications", "নোটিফিকেশন", "নোটিফিকেশন দেখাও") ->
+                accessibilityController.systemNav("notifications") to (if (isBn) "নোটিফিকেশন খুলছি।" else "Opening notifications.")
+            q in listOf("quick settings", "control panel", "কুইক সেটিংস", "কন্ট্রোল প্যানেল") ->
+                accessibilityController.systemNav("quick_settings") to (if (isBn) "কুইক সেটিংস খুলছি।" else "Opening quick settings.")
+            q in listOf("screenshot", "take screenshot", "স্ক্রিনশট", "স্ক্রিনশট নাও") ->
+                accessibilityController.systemNav("screenshot") to (if (isBn) "স্ক্রিনশট নিচ্ছি।" else "Taking screenshot.")
+            q in listOf("lock screen", "lock phone", "ফোন লক", "স্ক্রিন লক", "লক করো") ->
+                accessibilityController.systemNav("lock_screen") to (if (isBn) "ফোন লক করছি।" else "Locking screen.")
+            q in listOf("power menu", "power dialog", "পাওয়ার মেনু", "পাওয়ার মেনু") ->
+                accessibilityController.systemNav("power_dialog") to (if (isBn) "পাওয়ার মেনু খুলছি।" else "Opening power menu.")
+            q in listOf("split screen", "স্প্লিট স্ক্রিন") ->
+                accessibilityController.systemNav("split_screen") to (if (isBn) "স্প্লিট স্ক্রিন চালু করছি।" else "Toggling split screen.")
+            q.contains("torch on") || q.contains("flashlight on") || q.contains("টর্চ জ্বালাও") || q.contains("টর্চ অন") || q.contains("ফ্ল্যাশলাইট অন") || q.contains("ফ্ল্যাশ অন") ->
+                deviceController.setTorch(true) to (if (isBn) "টর্চ জ্বালিয়ে দিয়েছি।" else "Flashlight turned on.")
+            q.contains("torch off") || q.contains("flashlight off") || q.contains("টর্চ বন্ধ") || q.contains("টর্চ অফ") || q.contains("ফ্ল্যাশলাইট অফ") || q.contains("ফ্ল্যাশ বন্ধ") ->
+                deviceController.setTorch(false) to (if (isBn) "টর্চ বন্ধ করে দিয়েছি।" else "Flashlight turned off.")
+            q.contains("volume up") || q.contains("sound up") || q.contains("সাউন্ড বাড়াও") || q.contains("সাউন্ড বাড়াও") || q.contains("ভলিউম বাড়াও") || q.contains("ভলিউম বাড়াও") ->
+                deviceController.controlVolume("up") to (if (isBn) "সাউন্ড বাড়িয়েছি।" else "Volume increased.")
+            q.contains("volume down") || q.contains("sound down") || q.contains("সাউন্ড কমাও") || q.contains("ভলিউম কমাও") ->
+                deviceController.controlVolume("down") to (if (isBn) "সাউন্ড কমিয়েছি।" else "Volume decreased.")
+            q.contains("volume max") || q.contains("full volume") || q.contains("সাউন্ড ফুল") || q.contains("ভলিউম ফুল") ->
+                deviceController.controlVolume("max") to (if (isBn) "ভলিউম ফুল করে দিয়েছি।" else "Volume set to max.")
+            q.contains("brightness up") || q.contains("আলো বাড়াও") || q.contains("আলো বাড়াও") || q.contains("ব্রাইটনেস বাড়াও") ->
+                deviceController.controlBrightness("up") to (if (isBn) "স্ক্রিনের আলো বাড়িয়েছি।" else "Brightness increased.")
+            q.contains("brightness down") || q.contains("আলো কমাও") || q.contains("ব্রাইটনেস কমাও") ->
+                deviceController.controlBrightness("down") to (if (isBn) "স্ক্রিনের আলো কমিয়েছি।" else "Brightness decreased.")
+            q in listOf("silent", "silent mode", "ফোন সাইলেন্ট", "সাইলেন্ট করো") ->
+                deviceController.setRingerMode("silent") to (if (isBn) "ফোন সাইলেন্ট মোডে দিয়েছি।" else "Silent mode enabled.")
+            q in listOf("vibrate", "vibrate mode", "ভাইব্রেট করো") ->
+                deviceController.setRingerMode("vibrate") to (if (isBn) "ভাইব্রেট মোডে দিয়েছি।" else "Vibrate mode enabled.")
+            q in listOf("normal mode", "ring mode", "নরমাল মোড", "সাউন্ড অন") ->
+                deviceController.setRingerMode("normal") to (if (isBn) "নরমাল সাউন্ড মোড চালু হয়েছে।" else "Normal ringer restored.")
+            q in listOf("scroll down", "নিচে নামাও", "স্ক্রল ডাউন", "নিচে যাও") ->
+                accessibilityController.scroll("down") to (if (isBn) "নিচে স্ক্রল করেছি।" else "Scrolled down.")
+            q in listOf("scroll up", "উপরে উঠাও", "স্ক্রল আপ", "উপরে যাও") ->
+                accessibilityController.scroll("up") to (if (isBn) "উপরে স্ক্রল করেছি।" else "Scrolled up.")
+            q in listOf("swipe up", "next reel", "next video", "পরের ভিডিও", "সোয়াইপ আপ") ->
+                accessibilityController.swipe("up") to (if (isBn) "পরের ভিডিওতে গেছি।" else "Swiped up.")
+            q in listOf("swipe down", "previous video", "আগের ভিডিও", "সোয়াইপ ডাউন") ->
+                accessibilityController.swipe("down") to (if (isBn) "আগের ভিডিওতে গেছি।" else "Swiped down.")
+            q in listOf("press enter", "press send", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "সার্চ করো") ->
+                accessibilityController.pressEnterOrSend() to (if (isBn) "সেন্ড করেছি।" else "Pressed send.")
+            q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে") || q.contains("সময় কত") || q in listOf("time", "what time is it") -> {
+                val nowStr = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date())
+                val reply = if (isBn) "এখন সময় $nowStr।" else "It is $nowStr."
+                ToolExecutionResult("instant_clock", ExecutionStatus.SUCCESS, reply) to reply
+            }
+            q.contains("ব্যাটারি কত") || q in listOf("battery", "battery percentage", "battery level") -> {
+                val t = deviceController.collectQuickTelemetry(_telemetry.value.installedAppCount)
+                val statusText = if (t.isCharging) (if (isBn) "চার্জ হচ্ছে" else "charging") else (if (isBn) "চার্জ হচ্ছে না" else "not charging")
+                val reply = if (isBn) "ব্যাটারি এখন ${t.batteryPercent} শতাংশ, $statusText।" else "Battery is at ${t.batteryPercent}%, $statusText."
+                ToolExecutionResult("get_battery_status", ExecutionStatus.SUCCESS, reply) to reply
+            }
+            q.startsWith("open ") && q.split(" ").size <= 3 -> {
+                val target = rawText.trim().substring(5).trim()
+                val res = appLauncher.launchApp(target)
+                val reply = if (res.status == ExecutionStatus.OPENED) {
+                    if (isBn) "$target ওপেন করছি।" else "Opening $target."
+                } else res.message
+                res to reply
+            }
+            q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") -> {
+                val target = rawText.trim()
+                    .removeSuffix("ওপেন করো")
+                    .removeSuffix("খোলো")
+                    .removeSuffix("চালু করো")
+                    .trim()
+                if (target.isNotBlank() && target.split(" ").size <= 2) {
+                    val res = appLauncher.launchApp(target)
+                    val reply = if (res.status == ExecutionStatus.OPENED) "$target ওপেন করছি।" else res.message
+                    res to reply
+                } else null
+            }
+            else -> null
+        } ?: return false
+
+        val (result, spokenReply) = match ?: return false
+        viewModelScope.launch {
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "user",
+                    text = rawText.trim(),
+                    language = if (isBn) "bn" else "en"
+                )
+            )
+            _lastToolTrace.value = listOf(result)
+            val displayText = if (result.status == ExecutionStatus.FAILED || result.status == ExecutionStatus.NEEDS_PERMISSION) {
+                result.message
+            } else {
+                spokenReply
+            }
+            conversationDao.insert(
+                ConversationMessageEntity(
+                    role = "assistant",
+                    text = displayText,
+                    language = if (isBn) "bn" else "en",
+                    toolSummary = result.toolName,
+                    executionStatus = result.status.name
+                )
+            )
+            _activeStatusLine.value = ""
+            // Instant local device TTS for zero-lag spoken confirmations!
+            stopAllSpeech()
+            _phase.value = AssistantPhase.SPEAKING
+            val s = settings.value
+            ttsManager.speak(
+                text = displayText,
+                rate = s.ttsRate,
+                pitch = s.ttsPitch,
+                preferBengali = isBn || containsBengali(displayText),
+                preferFemale = s.voiceStyle.preferFemale,
+                preferredVoiceName = s.preferredVoiceName,
+                onDone = {
+                    _phase.value = AssistantPhase.IDLE
+                    _activeStatusLine.value = ""
+                    if (_handsFreeActive.value || sessionContinuousActive) {
+                        scheduleNextListen(220L)
+                    }
+                }
+            )
+        }
+        return true
+    }
 
     override fun onCleared() {
         batteryReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }

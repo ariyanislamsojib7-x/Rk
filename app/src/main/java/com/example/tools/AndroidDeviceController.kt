@@ -2,10 +2,13 @@ package com.example.tools
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -321,6 +324,134 @@ class AndroidDeviceController(
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         return startIntent(calcIntent, "open_calculator", "Opened the Calculator app.")
+    }
+
+    fun setTorch(enabled: Boolean): ToolExecutionResult {
+        return try {
+            val cm = context.getSystemService(CameraManager::class.java)
+                ?: return ToolExecutionResult("toggle_flashlight", ExecutionStatus.FAILED, "CameraManager unavailable.")
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return ToolExecutionResult("toggle_flashlight", ExecutionStatus.FAILED, "No camera flash found on this device.")
+            cm.setTorchMode(cameraId, enabled)
+            ToolExecutionResult(
+                toolName = "toggle_flashlight",
+                status = ExecutionStatus.SUCCESS,
+                message = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
+            )
+        } catch (e: Exception) {
+            ToolExecutionResult(
+                toolName = "toggle_flashlight",
+                status = ExecutionStatus.FAILED,
+                message = "Flashlight control failed: ${e.localizedMessage ?: "busy"}"
+            )
+        }
+    }
+
+    fun controlVolume(action: String, levelPercent: Int? = null): ToolExecutionResult {
+        val am = context.getSystemService(AudioManager::class.java)
+            ?: return ToolExecutionResult("set_volume", ExecutionStatus.FAILED, "AudioManager unavailable.")
+        val stream = AudioManager.STREAM_MUSIC
+        val maxVol = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+        return try {
+            when (action.lowercase()) {
+                "up", "increase", "raise" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Volume increased.")
+                }
+                "down", "decrease", "lower" -> {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Volume decreased.")
+                }
+                "max", "full" -> {
+                    am.setStreamVolume(stream, maxVol, AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Media volume set to maximum.")
+                }
+                "mute", "zero" -> {
+                    am.setStreamVolume(stream, 0, AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Media volume muted.")
+                }
+                "unmute" -> {
+                    am.setStreamVolume(stream, (maxVol * 0.6f).toInt().coerceAtLeast(1), AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Media volume restored.")
+                }
+                "set" -> {
+                    val pct = (levelPercent ?: 60).coerceIn(0, 100)
+                    val target = ((pct / 100f) * maxVol).toInt().coerceIn(0, maxVol)
+                    am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
+                    ToolExecutionResult("set_volume", ExecutionStatus.SUCCESS, "Media volume set to $pct%.")
+                }
+                else -> ToolExecutionResult("set_volume", ExecutionStatus.FAILED, "Unknown volume action: $action.")
+            }
+        } catch (e: Exception) {
+            ToolExecutionResult("set_volume", ExecutionStatus.FAILED, "Volume control failed: ${e.localizedMessage}")
+        }
+    }
+
+    fun controlBrightness(action: String, levelPercent: Int? = null): ToolExecutionResult {
+        if (!Settings.System.canWrite(context)) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                )
+            }
+            return ToolExecutionResult(
+                toolName = "set_brightness",
+                status = ExecutionStatus.NEEDS_PERMISSION,
+                message = "Allow \"Modify System Settings\" so Taspiya Ai can adjust brightness by voice."
+            )
+        }
+        return try {
+            val cr = context.contentResolver
+            val current = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val next = when (action.lowercase()) {
+                "up", "increase" -> (current + 52).coerceAtMost(255)
+                "down", "decrease" -> (current - 52).coerceAtLeast(12)
+                "max", "full" -> 255
+                "min", "low" -> 18
+                "set" -> (((levelPercent ?: 60).coerceIn(5, 100) / 100f) * 255f).toInt()
+                else -> current
+            }
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, next)
+            val pct = ((next / 255f) * 100f).toInt()
+            ToolExecutionResult("set_brightness", ExecutionStatus.SUCCESS, "Screen brightness set to $pct%.")
+        } catch (e: Exception) {
+            ToolExecutionResult("set_brightness", ExecutionStatus.FAILED, "Brightness change failed: ${e.localizedMessage}")
+        }
+    }
+
+    fun setRingerMode(mode: String): ToolExecutionResult {
+        val am = context.getSystemService(AudioManager::class.java)
+            ?: return ToolExecutionResult("set_ringer_mode", ExecutionStatus.FAILED, "AudioManager unavailable.")
+        val nm = context.getSystemService(NotificationManager::class.java)
+        return try {
+            when (mode.lowercase()) {
+                "normal", "ring", "sound" -> {
+                    am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    ToolExecutionResult("set_ringer_mode", ExecutionStatus.SUCCESS, "Ringer set to Normal.")
+                }
+                "vibrate" -> {
+                    am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    ToolExecutionResult("set_ringer_mode", ExecutionStatus.SUCCESS, "Ringer set to Vibrate.")
+                }
+                "silent", "mute" -> {
+                    if (nm?.isNotificationPolicyAccessGranted == true) {
+                        am.ringerMode = AudioManager.RINGER_MODE_SILENT
+                        ToolExecutionResult("set_ringer_mode", ExecutionStatus.SUCCESS, "Phone set to Silent mode.")
+                    } else {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK })
+                        }
+                        ToolExecutionResult("set_ringer_mode", ExecutionStatus.NEEDS_PERMISSION, "Allow Do Not Disturb access for Silent mode.")
+                    }
+                }
+                else -> ToolExecutionResult("set_ringer_mode", ExecutionStatus.FAILED, "Use normal, vibrate, or silent.")
+            }
+        } catch (e: Exception) {
+            ToolExecutionResult("set_ringer_mode", ExecutionStatus.FAILED, "Ringer mode failed: ${e.localizedMessage}")
+        }
     }
 
     private fun startIntent(intent: Intent, toolName: String, successMsg: String): ToolExecutionResult {

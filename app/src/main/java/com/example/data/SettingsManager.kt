@@ -98,7 +98,14 @@ data class AssistantSettings(
     val batteryPlugTemplate: String = "চার্জে লাগানো হয়েছে। ব্যাটারি এখন {level} শতাংশ।",
     val batteryUnplugTemplate: String = "চার্জার খুলে ফেলা হয়েছে। ব্যাটারি {level} শতাংশ।",
     val batteryLowTemplate: String = "{call}, ব্যাটারি কমে গেছে, মাত্র {level} শতাংশ। দয়া করে চার্জে লাগান।",
-    val batteryFullTemplate: String = "{call}, ব্যাটারি {level} শতাংশ হয়েছে। এবার চার্জার খুলে ফেলুন।"
+    val batteryFullTemplate: String = "{call}, ব্যাটারি {level} শতাংশ হয়েছে। এবার চার্জার খুলে ফেলুন।",
+    // GitHub Account & Repo Connector
+    val githubToken: String = "",
+    val githubUsername: String = "",
+    val githubAvatarUrl: String = "",
+    val githubSelectedRepo: String = "",
+    // Ultra-fast voice response mode
+    val instantVoiceMode: Boolean = true
 )
 
 class SettingsManager(private val context: Context) {
@@ -146,6 +153,11 @@ class SettingsManager(private val context: Context) {
         val BAT_UNPLUG_TPL = stringPreferencesKey("bat_unplug_tpl")
         val BAT_LOW_TPL = stringPreferencesKey("bat_low_tpl")
         val BAT_FULL_TPL = stringPreferencesKey("bat_full_tpl")
+        val GH_TOKEN = stringPreferencesKey("github_token")
+        val GH_USER = stringPreferencesKey("github_username")
+        val GH_AVATAR = stringPreferencesKey("github_avatar_url")
+        val GH_REPO = stringPreferencesKey("github_selected_repo")
+        val INSTANT_VOICE = booleanPreferencesKey("instant_voice_mode")
     }
 
     val settings: Flow<AssistantSettings> = context.jarvisDataStore.data.map { prefs ->
@@ -203,7 +215,12 @@ class SettingsManager(private val context: Context) {
             batteryPlugTemplate = prefs[Keys.BAT_PLUG_TPL] ?: d.batteryPlugTemplate,
             batteryUnplugTemplate = prefs[Keys.BAT_UNPLUG_TPL] ?: d.batteryUnplugTemplate,
             batteryLowTemplate = prefs[Keys.BAT_LOW_TPL] ?: d.batteryLowTemplate,
-            batteryFullTemplate = prefs[Keys.BAT_FULL_TPL] ?: d.batteryFullTemplate
+            batteryFullTemplate = prefs[Keys.BAT_FULL_TPL] ?: d.batteryFullTemplate,
+            githubToken = prefs[Keys.GH_TOKEN] ?: "",
+            githubUsername = prefs[Keys.GH_USER] ?: "",
+            githubAvatarUrl = prefs[Keys.GH_AVATAR] ?: "",
+            githubSelectedRepo = prefs[Keys.GH_REPO] ?: "",
+            instantVoiceMode = prefs[Keys.INSTANT_VOICE] ?: d.instantVoiceMode
         )
     }
 
@@ -273,6 +290,23 @@ class SettingsManager(private val context: Context) {
     suspend fun updateBatteryUnplugTemplate(tpl: String) = editString(Keys.BAT_UNPLUG_TPL, tpl)
     suspend fun updateBatteryLowTemplate(tpl: String) = editString(Keys.BAT_LOW_TPL, tpl)
     suspend fun updateBatteryFullTemplate(tpl: String) = editString(Keys.BAT_FULL_TPL, tpl)
+    suspend fun updateGitHubSession(token: String, username: String, avatarUrl: String) {
+        context.jarvisDataStore.edit {
+            it[Keys.GH_TOKEN] = token.trim()
+            it[Keys.GH_USER] = username.trim()
+            it[Keys.GH_AVATAR] = avatarUrl.trim()
+        }
+    }
+    suspend fun updateGitHubSelectedRepo(fullName: String) = editString(Keys.GH_REPO, fullName.trim())
+    suspend fun clearGitHubSession() {
+        context.jarvisDataStore.edit {
+            it[Keys.GH_TOKEN] = ""
+            it[Keys.GH_USER] = ""
+            it[Keys.GH_AVATAR] = ""
+            it[Keys.GH_REPO] = ""
+        }
+    }
+    suspend fun setInstantVoiceMode(enabled: Boolean) = editBool(Keys.INSTANT_VOICE, enabled)
 
     private suspend fun editString(key: Preferences.Key<String>, value: String) {
         context.jarvisDataStore.edit { it[key] = value }

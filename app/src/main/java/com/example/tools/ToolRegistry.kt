@@ -455,10 +455,119 @@ class ToolRegistry(
         register(
             JarvisTool(
                 name = "system_nav",
-                description = "Perform global navigation action via AccessibilityService: back, home, recents, notifications, quick_settings.",
+                description = "Perform global Android action via AccessibilityService: back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_dialog, split_screen.",
                 category = ToolCategory.ACCESSIBILITY,
-                parameters = listOf(ToolParameter("action", "back, home, recents, notifications, quick_settings", true)),
+                parameters = listOf(ToolParameter("action", "back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_dialog, split_screen", true)),
                 execute = { params -> accessibilityController.systemNav(params["action"].orEmpty()) }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "toggle_flashlight",
+                description = "Turn phone flashlight/torch ON or OFF directly.",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(ToolParameter("enabled", "true or false", true)),
+                execute = { params ->
+                    val on = params["enabled"].orEmpty().lowercase() in listOf("true", "on", "1", "yes")
+                    deviceController.setTorch(on)
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "set_volume",
+                description = "Control phone media volume: up, down, max, mute, unmute, or set percentage.",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(
+                    ToolParameter("action", "up, down, max, mute, unmute, set", true),
+                    ToolParameter("level", "0-100 percent when action=set", false)
+                ),
+                execute = { params ->
+                    deviceController.controlVolume(params["action"].orEmpty(), params["level"]?.toIntOrNull())
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "set_brightness",
+                description = "Control screen brightness: up, down, max, min, or set percentage.",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(
+                    ToolParameter("action", "up, down, max, min, set", true),
+                    ToolParameter("level", "5-100 percent when action=set", false)
+                ),
+                execute = { params ->
+                    deviceController.controlBrightness(params["action"].orEmpty(), params["level"]?.toIntOrNull())
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "set_ringer_mode",
+                description = "Switch phone ringer mode: normal, vibrate, or silent.",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(ToolParameter("mode", "normal, vibrate, silent", true)),
+                execute = { params -> deviceController.setRingerMode(params["mode"].orEmpty()) }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "screen_swipe",
+                description = "Perform a real touch swipe gesture (up, down, left, right) via AccessibilityService — great for Reels, Shorts, TikTok, or any app.",
+                category = ToolCategory.ACCESSIBILITY,
+                parameters = listOf(ToolParameter("direction", "up, down, left, right", true)),
+                execute = { params -> accessibilityController.swipe(params["direction"].orEmpty().ifBlank { "up" }) }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "screen_long_press",
+                description = "Long-press a visible non-sensitive control by text label via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                isSensitive = true,
+                parameters = listOf(ToolParameter("label", "Visible text or button label", true)),
+                execute = { params -> accessibilityController.longPress(params["label"].orEmpty()) }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "screen_tap_xy",
+                description = "Tap screen coordinates given as percentage (0-100) via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                isSensitive = true,
+                parameters = listOf(
+                    ToolParameter("x_percent", "0-100", true),
+                    ToolParameter("y_percent", "0-100", true)
+                ),
+                execute = { params ->
+                    val x = params["x_percent"]?.toFloatOrNull() ?: 50f
+                    val y = params["y_percent"]?.toFloatOrNull() ?: 50f
+                    accessibilityController.tapPercent(x, y)
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "press_enter_or_send",
+                description = "Press keyboard Enter/Search or tap the visible Send button on screen.",
+                category = ToolCategory.ACCESSIBILITY,
+                execute = { accessibilityController.pressEnterOrSend() }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "take_screenshot",
+                description = "Take an Android screenshot immediately via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                execute = { accessibilityController.systemNav("screenshot") }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "lock_screen",
+                description = "Lock the phone screen immediately via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                execute = { accessibilityController.systemNav("lock_screen") }
             )
         )
     }

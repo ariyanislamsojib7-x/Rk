@@ -21,7 +21,7 @@ class AccessibilityController(private val context: Context) {
             ToolExecutionResult(
                 toolName = "open_accessibility_settings",
                 status = ExecutionStatus.OPENED,
-                message = "Opened Android Accessibility Settings. Enable \"Jarvis Screen & Control Assistant\" explicitly if you want screen control."
+                message = "Opened Android Accessibility Settings. Enable \"Taspiya Ai\" explicitly for full hands-free screen control."
             )
         } catch (e: Exception) {
             ToolExecutionResult(
@@ -107,10 +107,50 @@ class AccessibilityController(private val context: Context) {
         }
     }
 
+    fun swipe(direction: String): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_swipe")
+        val ok = service.performSwipe(direction)
+        return if (ok) {
+            ToolExecutionResult("screen_swipe", ExecutionStatus.SUCCESS, "Swiped $direction on screen.")
+        } else {
+            ToolExecutionResult("screen_swipe", ExecutionStatus.FAILED, "Could not swipe $direction.")
+        }
+    }
+
+    fun tapPercent(xPercent: Float, yPercent: Float): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_tap_xy")
+        val ok = service.tapByPercent(xPercent, yPercent)
+        return if (ok) {
+            ToolExecutionResult("screen_tap_xy", ExecutionStatus.SUCCESS, "Tapped screen at (${xPercent.toInt()}%, ${yPercent.toInt()}%).")
+        } else {
+            ToolExecutionResult("screen_tap_xy", ExecutionStatus.FAILED, "Could not dispatch screen tap.")
+        }
+    }
+
+    fun longPress(label: String): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_long_press")
+        val ok = service.longPressElementByLabel(label)
+        return if (ok) {
+            ToolExecutionResult("screen_long_press", ExecutionStatus.SUCCESS, "Long-pressed \"$label\".")
+        } else {
+            ToolExecutionResult("screen_long_press", ExecutionStatus.FAILED, "Could not find \"$label\" to long-press.")
+        }
+    }
+
+    fun pressEnterOrSend(): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("press_enter_or_send")
+        val ok = service.pressEnterOrSend()
+        return if (ok) {
+            ToolExecutionResult("press_enter_or_send", ExecutionStatus.SUCCESS, "Pressed Enter / Send.")
+        } else {
+            ToolExecutionResult("press_enter_or_send", ExecutionStatus.FAILED, "No Send/Search action found on screen.")
+        }
+    }
+
     private fun notEnabledResult(toolName: String): ToolExecutionResult = ToolExecutionResult(
         toolName = toolName,
         status = ExecutionStatus.NEEDS_PERMISSION,
-        message = "Accessibility control is not enabled. Enable \"Jarvis Screen & Control Assistant\" in Settings > Accessibility first.",
+        message = "Accessibility control is off. Enable \"Taspiya Ai\" in Settings > Accessibility for full hands-free control.",
         requiredPermission = "ACCESSIBILITY_SERVICE"
     )
 }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -79,7 +80,7 @@ class GeminiTtsPlayer {
         return try {
             val audioPair = withContext(Dispatchers.IO) {
                 val model = modelForVoice(voiceName, languageCode)
-                val response = model.generateContent(text)
+                val response = withTimeout(4500L) { model.generateContent(text) }
                 val part = response.candidates
                     .firstOrNull()
                     ?.content

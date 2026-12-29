@@ -62,6 +62,7 @@ import com.example.ui.BatteryAnnouncerScreen
 import com.example.ui.BuilderScreen
 import com.example.ui.CompanionHomeScreen
 import com.example.ui.CoreScreen
+import com.example.ui.GitHubScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.JarvisConfirmationDialog
 import com.example.ui.MessExpensesScreen
@@ -176,6 +177,11 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val termuxPlan by jarvisCore.termuxPlan.collectAsStateWithLifecycle()
     val termuxBusy by jarvisCore.termuxBusy.collectAsStateWithLifecycle()
     val termuxStatus by jarvisCore.termuxStatus.collectAsStateWithLifecycle()
+    val githubRepos by jarvisCore.githubRepos.collectAsStateWithLifecycle()
+    val githubRuns by jarvisCore.githubRuns.collectAsStateWithLifecycle()
+    val githubBusy by jarvisCore.githubBusy.collectAsStateWithLifecycle()
+    val githubStatus by jarvisCore.githubStatus.collectAsStateWithLifecycle()
+    val githubError by jarvisCore.githubError.collectAsStateWithLifecycle()
     val lastToolTrace by jarvisCore.lastToolTrace.collectAsStateWithLifecycle()
     val pendingConfirmation by jarvisCore.pendingConfirmation.collectAsStateWithLifecycle()
     val pendingMemory by jarvisCore.pendingMemorySuggestion.collectAsStateWithLifecycle()
@@ -566,6 +572,24 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onAdd = { title, amount, cat, person -> jarvisCore.addExpense(title, amount, cat, person) },
                     onDelete = { id -> jarvisCore.deleteExpense(id) },
                     onClear = { jarvisCore.clearExpenses() },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.GITHUB -> GitHubScreen(
+                    settings = settings,
+                    repos = githubRepos,
+                    workflowRuns = githubRuns,
+                    savedProjects = savedProjects,
+                    busy = githubBusy,
+                    statusText = githubStatus,
+                    errorText = githubError,
+                    onConnect = { token -> jarvisCore.connectGitHub(token) },
+                    onDisconnect = { jarvisCore.disconnectGitHub() },
+                    onRefreshRepos = { jarvisCore.refreshGitHubRepos() },
+                    onSelectRepo = { repo -> jarvisCore.selectGitHubRepo(repo) },
+                    onCreateRepo = { name, isPrivate -> jarvisCore.createGitHubRepo(name, isPrivate) },
+                    onPushProject = { proj -> jarvisCore.pushProjectToGitHub(proj) },
+                    onRefreshRuns = { jarvisCore.refreshGitHubRuns() },
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 

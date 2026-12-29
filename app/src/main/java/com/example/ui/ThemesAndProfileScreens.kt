@@ -275,7 +275,7 @@ fun ProfileScreen(
     val avatarModel: Any = if (hasCustomPhoto && photoFile != null) {
         Uri.fromFile(photoFile)
     } else {
-        R.drawable.img_taspiya_companion_1798488499191
+        R.drawable.taspiya_home_hero
     }
 
     Column(
