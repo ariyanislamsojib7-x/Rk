@@ -1,6 +1,6 @@
 {
-  "name": "Jarvis Ultimate",
-  "description": "Universal personal AI Android assistant for natural Bengali and English voice commands, device control, and smart task planning.",
+  "name": "Taspiya Ai",
+  "description": "Taspiya Ai — Personal AI companion with hands-free Bengali & English voice control, live themes, multi-file Code & Project Builder, Termux command runner, and smart device automation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

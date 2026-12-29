@@ -14,73 +14,69 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
 import com.example.core.JarvisCore
 import com.example.core.SystemEvent
 import com.example.services.ForegroundAssistantService
-import com.example.tools.AssistantPhase
 import com.example.tools.AttachedMedia
+import com.example.ui.AiEngineScreen
+import com.example.ui.AutomationScreen
+import com.example.ui.BatteryAnnouncerScreen
+import com.example.ui.BuilderScreen
+import com.example.ui.CompanionHomeScreen
 import com.example.ui.CoreScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.JarvisConfirmationDialog
+import com.example.ui.MessExpensesScreen
+import com.example.ui.MessagesCallsScreen
+import com.example.ui.PermissionsHubScreen
+import com.example.ui.ProfileScreen
+import com.example.ui.RemindersScreen
 import com.example.ui.SettingsScreen
+import com.example.ui.TaspiyaDrawerContent
+import com.example.ui.TaspiyaScreen
+import com.example.ui.ThemesScreen
 import com.example.ui.ToolsScreen
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.JarvisUltimateTheme
-
-enum class JarvisTab(
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-) {
-    CORE("Core", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-    HISTORY("History", Icons.Rounded.History, Icons.Outlined.History),
-    TOOLS("Controls", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
-    SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
-}
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -89,7 +85,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent before UI or ViewModels.
+        // Configure Firebase App Check with launch intent before UI or ViewModels.
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
@@ -101,9 +97,10 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            JarvisUltimateTheme {
+            val settings by jarvisCore.settings.collectAsStateWithLifecycle()
+            JarvisUltimateTheme(themeId = settings.themeId) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    JarvisApp(jarvisCore = jarvisCore)
+                    TaspiyaApp(jarvisCore = jarvisCore)
                 }
             }
         }
@@ -136,12 +133,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JarvisApp(jarvisCore: JarvisCore) {
+private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val context = LocalContext.current
-    var currentTab by rememberSaveable { mutableStateOf(JarvisTab.CORE) }
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var currentScreen by rememberSaveable { mutableStateOf(TaspiyaScreen.HOME) }
+    var pickingProfilePhoto by rememberSaveable { mutableStateOf(false) }
 
-    if (currentTab != JarvisTab.CORE) {
-        BackHandler { currentTab = JarvisTab.CORE }
+    BackHandler(enabled = drawerState.isOpen || currentScreen != TaspiyaScreen.HOME) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            currentScreen = TaspiyaScreen.HOME
+        }
     }
 
     val settings by jarvisCore.settings.collectAsStateWithLifecycle()
@@ -162,6 +166,16 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
     val messages by jarvisCore.messages.collectAsStateWithLifecycle()
     val memories by jarvisCore.memories.collectAsStateWithLifecycle()
     val notes by jarvisCore.notes.collectAsStateWithLifecycle()
+    val reminders by jarvisCore.reminders.collectAsStateWithLifecycle()
+    val expenses by jarvisCore.expenses.collectAsStateWithLifecycle()
+    val liveWeather by jarvisCore.liveWeather.collectAsStateWithLifecycle()
+    val savedProjects by jarvisCore.savedProjects.collectAsStateWithLifecycle()
+    val builderBusy by jarvisCore.builderBusy.collectAsStateWithLifecycle()
+    val builderStatus by jarvisCore.builderStatus.collectAsStateWithLifecycle()
+    val builderError by jarvisCore.builderError.collectAsStateWithLifecycle()
+    val termuxPlan by jarvisCore.termuxPlan.collectAsStateWithLifecycle()
+    val termuxBusy by jarvisCore.termuxBusy.collectAsStateWithLifecycle()
+    val termuxStatus by jarvisCore.termuxStatus.collectAsStateWithLifecycle()
     val lastToolTrace by jarvisCore.lastToolTrace.collectAsStateWithLifecycle()
     val pendingConfirmation by jarvisCore.pendingConfirmation.collectAsStateWithLifecycle()
     val pendingMemory by jarvisCore.pendingMemorySuggestion.collectAsStateWithLifecycle()
@@ -178,27 +192,43 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
     ) { granted ->
         jarvisCore.refreshSystemSnapshot()
         if (!granted) {
-            Toast.makeText(context, "Permission denied. You can enable it anytime in Settings.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Permission denied. You can enable it anytime in Permissions.", Toast.LENGTH_SHORT).show()
         }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
+        val forProfile = pickingProfilePhoto
+        pickingProfilePhoto = false
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream)
-                    if (bitmap != null) {
-                        val name = resolveDisplayName(context, uri) ?: "Selected Photo"
-                        jarvisCore.setAttachedMedia(
-                            AttachedMedia(
-                                label = name,
-                                mimeType = "image/*",
-                                bitmap = bitmap,
-                                uriString = uri.toString()
+            if (forProfile) {
+                runCatching {
+                    val dest = File(context.filesDir, "profile_avatar.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    jarvisCore.updateProfilePhotoPath(dest.absolutePath)
+                    Toast.makeText(context, "Profile photo updated!", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Could not save profile photo.", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bitmap = BitmapFactory.decodeStream(stream)
+                        if (bitmap != null) {
+                            val name = resolveDisplayName(context, uri) ?: "Selected Photo"
+                            jarvisCore.setAttachedMedia(
+                                AttachedMedia(
+                                    label = name,
+                                    mimeType = "image/*",
+                                    bitmap = bitmap,
+                                    uriString = uri.toString()
+                                )
                             )
-                        )
+                            currentScreen = TaspiyaScreen.CHAT
+                        }
                     }
                 }
             }
@@ -217,11 +247,10 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                     uriString = uri.toString()
                 )
             )
-            // Offer to open selected PDF/document immediately in system viewer
             runCatching {
-                val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/pdf")
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(viewIntent)
             }.onFailure {
@@ -234,64 +263,83 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
         jarvisCore.systemEvents.collect { event ->
             when (event) {
                 is SystemEvent.RequestRuntimePermission -> permissionLauncher.launch(event.permission)
-                SystemEvent.LaunchPhotoPicker -> photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                SystemEvent.LaunchPhotoPicker -> {
+                    pickingProfilePhoto = false
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
                 is SystemEvent.LaunchDocumentPicker -> docPickerLauncher.launch(arrayOf(event.mimeType, "*/*"))
                 is SystemEvent.ShowToast -> Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    val handlePermissionClick: (com.example.core.PermissionStatusItem) -> Unit = { item ->
+        when {
+            item.id == "accessibility" -> jarvisCore.accessibilityController.openAccessibilitySettings()
+            item.id == "notif_listener" -> jarvisCore.deviceController.openSettingsScreen("notifications")
+            item.runtimePermission != null -> permissionLauncher.launch(item.runtimePermission)
+        }
+    }
 
-        if (useNavRail) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .imePadding()
-            ) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    JarvisTab.entries.forEach { tab ->
-                        val selected = currentTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { currentTab = tab },
-                            icon = {
-                                Icon(
-                                    if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = { Text(tab.label) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = ElectricCyan,
-                                selectedTextColor = ElectricCyan,
-                                indicatorColor = ElectricCyan.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                        )
-                    }
+    val openCameraVision = {
+        currentScreen = TaspiyaScreen.CHAT
+        jarvisCore.runDirectQuickTool("open_camera", emptyMap())
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            TaspiyaDrawerContent(
+                settings = settings,
+                currentScreen = currentScreen,
+                onNavigate = { target ->
+                    currentScreen = target
+                    scope.launch { drawerState.close() }
+                },
+                onOpenCamera = {
+                    scope.launch { drawerState.close() }
+                    pickingProfilePhoto = false
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
                 }
-                Scaffold(
-                    modifier = Modifier.weight(1f),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
-                ) { inner ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(inner)
-                            .widthIn(max = 760.dp),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
-                        TabContent(
-                            tab = currentTab,
-                            jarvisCore = jarvisCore,
+            )
+        }
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            when (currentScreen) {
+                TaspiyaScreen.HOME -> CompanionHomeScreen(
+                    settings = settings,
+                    phase = phase,
+                    handsFreeActive = handsFreeActive,
+                    partialTranscript = partialTranscript,
+                    liveWeather = liveWeather,
+                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onOpenChat = { currentScreen = TaspiyaScreen.CHAT },
+                    onOpenBuilder = { currentScreen = TaspiyaScreen.BUILDER },
+                    onOpenCamera = openCameraVision,
+                    onToggleMic = { jarvisCore.toggleHandsFreeOrb() },
+                    onSelectCity = { city, lat, lon -> jarvisCore.selectWeatherCity(city, lat, lon) }
+                )
+
+                TaspiyaScreen.CHAT -> Column(modifier = Modifier.fillMaxSize()) {
+                    CompactSubScreenBar(
+                        title = "${settings.assistantName} Chat",
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onBackHome = { currentScreen = TaspiyaScreen.HOME },
+                        testTagPrefix = "chat"
+                    )
+                    Surface(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.background) {
+                        CoreScreen(
                             settings = settings,
                             phase = phase,
                             statusLine = statusLine,
@@ -301,29 +349,26 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                             errorText = errorText,
                             telemetry = telemetry,
                             accessibilityConnected = accessibilityConnected,
-                            notificationAccessConnected = notificationAccessConnected,
-                            activeNotifications = activeNotifications,
                             foregroundServiceRunning = foregroundServiceRunning,
-                            bengaliVoiceAvailable = bengaliVoiceAvailable,
-                            availableVoices = availableVoices,
-                            activeVoiceLabel = activeVoiceLabel,
                             messages = messages,
-                            memories = memories,
-                            notes = notes,
                             lastToolTrace = lastToolTrace,
                             pendingMemory = pendingMemory,
                             attachedMedia = attachedMedia,
-                            installedApps = installedApps,
-                            permissionStatuses = permissionStatuses,
-                            contactResults = contactResults,
-                            draftInput = draftInput,
                             handsFreeActive = handsFreeActive,
                             thinkHarder = thinkHarder,
-                            onEditFromHistory = { text ->
-                                jarvisCore.requestEditMessage(text)
-                                currentTab = JarvisTab.CORE
-                            },
+                            draftInput = draftInput,
+                            onConsumeDraft = { jarvisCore.consumeDraftInput() },
+                            onEditMessage = { jarvisCore.requestEditMessage(it) },
+                            onToggleBgMic = { jarvisCore.toggleForegroundWakeService(!foregroundServiceRunning) },
+                            onToggleThinkHarder = { jarvisCore.toggleThinkHarder() },
+                            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) },
+                            onRegenerateMessage = { prompt -> jarvisCore.regenerateLastResponse(prompt) },
+                            onOrbClick = { jarvisCore.toggleHandsFreeOrb() },
+                            onStopSpeech = { jarvisCore.interruptSpeech() },
+                            onSubmitCommand = { jarvisCore.submitCommand(it) },
+                            onInspectScreen = { jarvisCore.inspectScreenNow() },
                             onLaunchPhotoPicker = {
+                                pickingProfilePhoto = false
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -331,106 +376,234 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
                             onLaunchDocPicker = {
                                 docPickerLauncher.launch(arrayOf("application/pdf", "text/plain", "*/*"))
                             },
-                            onRequestPermission = { item ->
-                                when {
-                                    item.id == "accessibility" -> jarvisCore.accessibilityController.openAccessibilitySettings()
-                                    item.id == "notif_listener" -> jarvisCore.deviceController.openSettingsScreen("notifications")
-                                    item.runtimePermission != null -> permissionLauncher.launch(item.runtimePermission)
-                                }
-                            }
+                            onClearAttachment = { jarvisCore.setAttachedMedia(null) },
+                            onQuickTool = { tool, params -> jarvisCore.runDirectQuickTool(tool, params) },
+                            onApproveMemory = { jarvisCore.approveMemorySuggestion() },
+                            onDismissMemory = { jarvisCore.dismissMemorySuggestion() },
+                            onDismissError = { jarvisCore.clearError() }
                         )
                     }
                 }
-            }
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        JarvisTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    Icon(
-                                        if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
-                                    indicatorColor = ElectricCyan.copy(alpha = 0.16f)
-                                ),
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                            )
-                        }
+
+                TaspiyaScreen.BUILDER, TaspiyaScreen.TERMUX -> BuilderScreen(
+                    initialTab = if (currentScreen == TaspiyaScreen.TERMUX) 1 else 0,
+                    savedProjects = savedProjects,
+                    builderBusy = builderBusy,
+                    builderStatus = builderStatus,
+                    builderError = builderError,
+                    termuxInstalled = jarvisCore.isTermuxInstalled(),
+                    termuxBusy = termuxBusy,
+                    termuxStatus = termuxStatus,
+                    termuxPlan = termuxPlan,
+                    onBack = { currentScreen = TaspiyaScreen.HOME },
+                    onGenerateProject = { prompt, template, name ->
+                        jarvisCore.generateCodeProject(prompt, template, name)
+                    },
+                    onReadProjectFile = { proj, relPath ->
+                        jarvisCore.readProjectFile(proj, relPath)
+                    },
+                    onShareProjectZip = { proj -> jarvisCore.shareSavedProjectZip(proj) },
+                    onDeleteProject = { proj -> jarvisCore.deleteSavedProject(proj) },
+                    onGenerateTermuxCmd = { goal -> jarvisCore.generateTermuxCommand(goal) },
+                    onRunTermuxCmd = { cmd -> jarvisCore.runTermuxCommand(cmd) }
+                )
+
+                TaspiyaScreen.HISTORY -> Column(modifier = Modifier.fillMaxSize()) {
+                    CompactSubScreenBar(
+                        title = "History & Memory",
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onBackHome = { currentScreen = TaspiyaScreen.HOME },
+                        testTagPrefix = "history"
+                    )
+                    Surface(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.background) {
+                        HistoryScreen(
+                            messages = messages,
+                            memories = memories,
+                            notes = notes,
+                            onClearHistory = { jarvisCore.clearHistory() },
+                            onAddMemory = { cat, body -> jarvisCore.addManualMemory(cat, body) },
+                            onDeleteMemory = { jarvisCore.deleteMemory(it) },
+                            onClearMemories = { jarvisCore.clearAllMemories() },
+                            onAddNote = { title, body -> jarvisCore.addNote(title, body) },
+                            onDeleteNote = { jarvisCore.deleteNote(it) },
+                            onEditMessage = { text ->
+                                jarvisCore.requestEditMessage(text)
+                                currentScreen = TaspiyaScreen.CHAT
+                            },
+                            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) }
+                        )
                     }
                 }
-            ) { innerPadding ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .imePadding(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    TabContent(
-                        tab = currentTab,
-                        jarvisCore = jarvisCore,
-                        settings = settings,
-                        phase = phase,
-                        statusLine = statusLine,
-                        partialTranscript = partialTranscript,
-                        amplitude = amplitude,
-                        isSpeaking = isSpeaking,
-                        errorText = errorText,
-                        telemetry = telemetry,
-                        accessibilityConnected = accessibilityConnected,
-                        notificationAccessConnected = notificationAccessConnected,
-                        activeNotifications = activeNotifications,
-                        foregroundServiceRunning = foregroundServiceRunning,
-                        bengaliVoiceAvailable = bengaliVoiceAvailable,
-                        availableVoices = availableVoices,
-                        activeVoiceLabel = activeVoiceLabel,
-                        messages = messages,
-                        memories = memories,
-                        notes = notes,
-                        lastToolTrace = lastToolTrace,
-                        pendingMemory = pendingMemory,
-                        attachedMedia = attachedMedia,
-                        installedApps = installedApps,
-                        permissionStatuses = permissionStatuses,
-                        contactResults = contactResults,
-                        draftInput = draftInput,
-                        handsFreeActive = handsFreeActive,
-                        thinkHarder = thinkHarder,
-                        onEditFromHistory = { text ->
-                            jarvisCore.requestEditMessage(text)
-                            currentTab = JarvisTab.CORE
-                        },
-                        onLaunchPhotoPicker = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onLaunchDocPicker = {
-                            docPickerLauncher.launch(arrayOf("application/pdf", "text/plain", "*/*"))
-                        },
-                        onRequestPermission = { item ->
-                            when {
-                                item.id == "accessibility" -> jarvisCore.accessibilityController.openAccessibilitySettings()
-                                item.id == "notif_listener" -> jarvisCore.deviceController.openSettingsScreen("notifications")
-                                item.runtimePermission != null -> permissionLauncher.launch(item.runtimePermission)
-                            }
-                        }
+
+                TaspiyaScreen.TOOLS -> Column(modifier = Modifier.fillMaxSize()) {
+                    CompactSubScreenBar(
+                        title = "Device Controls",
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onBackHome = { currentScreen = TaspiyaScreen.HOME },
+                        testTagPrefix = "tools"
                     )
+                    Surface(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.background) {
+                        ToolsScreen(
+                            telemetry = telemetry,
+                            installedApps = installedApps,
+                            registeredTools = jarvisCore.toolRegistry.getAllTools(),
+                            contacts = contactResults,
+                            notifications = activeNotifications,
+                            accessibilityConnected = accessibilityConnected,
+                            notificationAccessConnected = notificationAccessConnected,
+                            onRefresh = { jarvisCore.refreshSystemSnapshot() },
+                            onQuickTool = { tool, params -> jarvisCore.runDirectQuickTool(tool, params) },
+                            onSearchContacts = { jarvisCore.searchContactsInDashboard(it) },
+                            onLaunchApp = { pkg -> jarvisCore.runDirectQuickTool("open_app", mapOf("app_name" to pkg)) }
+                        )
+                    }
+                }
+
+                TaspiyaScreen.PROFILE -> ProfileScreen(
+                    settings = settings,
+                    onPickPhoto = {
+                        pickingProfilePhoto = true
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemovePhoto = {
+                        runCatching {
+                            val file = File(context.filesDir, "profile_avatar.jpg")
+                            if (file.exists()) file.delete()
+                        }
+                        jarvisCore.updateProfilePhotoPath("")
+                    },
+                    onSaveNames = { owner, assistant, title ->
+                        jarvisCore.updateOwnerName(owner)
+                        jarvisCore.updateAssistantName(assistant)
+                        jarvisCore.updateDashboardTitle(title)
+                    },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.THEMES -> ThemesScreen(
+                    selectedTheme = settings.themeId,
+                    onSelectTheme = { jarvisCore.updateThemeId(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.AI_KEYS -> AiEngineScreen(
+                    settings = settings,
+                    onSelectProvider = { jarvisCore.updateAiProvider(it) },
+                    onToggleFailover = { jarvisCore.setAutoFailoverProvider(it) },
+                    onSaveGeminiKey = { jarvisCore.updateCustomGeminiKey(it) },
+                    onSaveGroqKey = { jarvisCore.updateCustomGroqKey(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.MESSAGES_CALLS -> MessagesCallsScreen(
+                    settings = settings,
+                    notificationAccessConnected = notificationAccessConnected,
+                    onOpenNotifSettings = { jarvisCore.deviceController.openSettingsScreen("notifications") },
+                    onToggleWhatsApp = { jarvisCore.setMsgAnnounceWhatsApp(it) },
+                    onToggleTelegram = { jarvisCore.setMsgAnnounceTelegram(it) },
+                    onToggleMessenger = { jarvisCore.setMsgAnnounceMessenger(it) },
+                    onToggleInstagram = { jarvisCore.setMsgAnnounceInstagram(it) },
+                    onToggleReadBody = { jarvisCore.setMsgReadBody(it) },
+                    onToggleCallAnnounce = { jarvisCore.setCallAnnounceEnabled(it) },
+                    onUpdateCallTemplate = { jarvisCore.updateCallAnnounceTemplate(it) },
+                    onPreviewTemplate = { tpl -> jarvisCore.speakTemplate(tpl, who = "রাহুল") },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.BATTERY -> BatteryAnnouncerScreen(
+                    settings = settings,
+                    telemetry = telemetry,
+                    onToggleEnabled = { jarvisCore.setBatteryAnnounceEnabled(it) },
+                    onTogglePlug = { jarvisCore.setBatteryPlugEnabled(it) },
+                    onToggleUnplug = { jarvisCore.setBatteryUnplugEnabled(it) },
+                    onToggleLow = { jarvisCore.setBatteryLowEnabled(it) },
+                    onUpdateLowPercent = { jarvisCore.setBatteryLowPercent(it) },
+                    onToggleFull = { jarvisCore.setBatteryFullEnabled(it) },
+                    onUpdateFullPercent = { jarvisCore.setBatteryFullPercent(it) },
+                    onUpdatePlugTemplate = { jarvisCore.updateBatteryPlugTemplate(it) },
+                    onUpdateUnplugTemplate = { jarvisCore.updateBatteryUnplugTemplate(it) },
+                    onUpdateLowTemplate = { jarvisCore.updateBatteryLowTemplate(it) },
+                    onUpdateFullTemplate = { jarvisCore.updateBatteryFullTemplate(it) },
+                    onPreviewTemplate = { tpl -> jarvisCore.speakTemplate(tpl) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.PERMISSIONS -> PermissionsHubScreen(
+                    permissionStatuses = permissionStatuses,
+                    onRequestPermission = handlePermissionClick,
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.AUTOMATION -> AutomationScreen(
+                    settings = settings,
+                    foregroundServiceRunning = foregroundServiceRunning,
+                    notificationAccessConnected = notificationAccessConnected,
+                    termuxInstalled = jarvisCore.isTermuxInstalled(),
+                    pendingRemindersCount = reminders.count { !it.isDone },
+                    onToggleMaster = { jarvisCore.setAutomationEnabled(it) },
+                    onTogglePause = { jarvisCore.setAutomationPaused(it) },
+                    onStopAll = {
+                        jarvisCore.setAutomationEnabled(false)
+                        jarvisCore.setAutomationPaused(false)
+                        jarvisCore.toggleForegroundWakeService(false)
+                    },
+                    onToggleBgMic = { jarvisCore.toggleForegroundWakeService(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.REMINDERS -> RemindersScreen(
+                    reminders = reminders,
+                    onAdd = { title, timeText -> jarvisCore.addReminder(title, timeText) },
+                    onToggleDone = { id, done -> jarvisCore.toggleReminderDone(id, done) },
+                    onDelete = { id -> jarvisCore.deleteReminder(id) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.EXPENSES -> MessExpensesScreen(
+                    expenses = expenses,
+                    onAdd = { title, amount, cat, person -> jarvisCore.addExpense(title, amount, cat, person) },
+                    onDelete = { id -> jarvisCore.deleteExpense(id) },
+                    onClear = { jarvisCore.clearExpenses() },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.SETTINGS -> Column(modifier = Modifier.fillMaxSize()) {
+                    CompactSubScreenBar(
+                        title = "Voice & Language",
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onBackHome = { currentScreen = TaspiyaScreen.HOME },
+                        testTagPrefix = "settings"
+                    )
+                    Surface(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.background) {
+                        SettingsScreen(
+                            settings = settings,
+                            permissionStatuses = permissionStatuses,
+                            foregroundServiceRunning = foregroundServiceRunning,
+                            bengaliVoiceAvailable = bengaliVoiceAvailable,
+                            availableVoices = availableVoices,
+                            activeVoiceLabel = activeVoiceLabel,
+                            onUpdateName = { jarvisCore.updateAssistantName(it) },
+                            onUpdateWakeWord = { jarvisCore.updateWakeWord(it) },
+                            onUpdateLanguage = { jarvisCore.updateLanguageMode(it) },
+                            onUpdateVoiceStyle = { jarvisCore.updateVoiceStyle(it) },
+                            onUpdatePreferredVoice = { jarvisCore.updatePreferredVoice(it) },
+                            onUpdateListeningMode = { jarvisCore.updateListeningMode(it) },
+                            onUpdatePersonality = { jarvisCore.updatePersonality(it) },
+                            onUpdateRate = { jarvisCore.updateTtsRate(it) },
+                            onUpdatePitch = { jarvisCore.updateTtsPitch(it) },
+                            onToggleAutoSpeak = { jarvisCore.setAutoSpeak(it) },
+                            onToggleConfirmSensitive = { jarvisCore.setConfirmSensitive(it) },
+                            onToggleForegroundService = { jarvisCore.toggleForegroundWakeService(it) },
+                            onTestVoice = { jarvisCore.testAssistantVoice() },
+                            onRequestPermission = handlePermissionClick,
+                            onOpenSettingsSection = { section ->
+                                jarvisCore.runDirectQuickTool("open_settings", mapOf("section" to section))
+                            },
+                            onClearAllMemories = { jarvisCore.clearAllMemories() }
+                        )
+                    }
                 }
             }
         }
@@ -446,133 +619,46 @@ private fun JarvisApp(jarvisCore: JarvisCore) {
 }
 
 @Composable
-private fun TabContent(
-    tab: JarvisTab,
-    jarvisCore: JarvisCore,
-    settings: com.example.data.AssistantSettings,
-    phase: AssistantPhase,
-    statusLine: String,
-    partialTranscript: String,
-    amplitude: Float,
-    isSpeaking: Boolean,
-    errorText: String?,
-    telemetry: com.example.tools.DeviceTelemetry,
-    accessibilityConnected: Boolean,
-    notificationAccessConnected: Boolean,
-    activeNotifications: List<com.example.services.NotificationDigest>,
-    foregroundServiceRunning: Boolean,
-    bengaliVoiceAvailable: Boolean,
-    availableVoices: List<com.example.voice.VoiceInfo>,
-    activeVoiceLabel: String,
-    messages: List<com.example.data.ConversationMessageEntity>,
-    memories: List<com.example.data.MemoryEntity>,
-    notes: List<com.example.data.NoteEntity>,
-    lastToolTrace: List<com.example.tools.ToolExecutionResult>,
-    pendingMemory: com.example.tools.MemorySuggestion?,
-    attachedMedia: AttachedMedia?,
-    installedApps: List<com.example.tools.InstalledAppInfo>,
-    permissionStatuses: List<com.example.core.PermissionStatusItem>,
-    contactResults: List<com.example.tools.ContactCandidate>,
-    draftInput: String?,
-    handsFreeActive: Boolean,
-    thinkHarder: Boolean,
-    onEditFromHistory: (String) -> Unit,
-    onLaunchPhotoPicker: () -> Unit,
-    onLaunchDocPicker: () -> Unit,
-    onRequestPermission: (com.example.core.PermissionStatusItem) -> Unit
+private fun CompactSubScreenBar(
+    title: String,
+    onOpenDrawer: () -> Unit,
+    onBackHome: () -> Unit,
+    testTagPrefix: String
 ) {
-    when (tab) {
-        JarvisTab.CORE -> CoreScreen(
-            settings = settings,
-            phase = phase,
-            statusLine = statusLine,
-            partialTranscript = partialTranscript,
-            amplitude = amplitude,
-            isSpeaking = isSpeaking,
-            errorText = errorText,
-            telemetry = telemetry,
-            accessibilityConnected = accessibilityConnected,
-            foregroundServiceRunning = foregroundServiceRunning,
-            messages = messages,
-            lastToolTrace = lastToolTrace,
-            pendingMemory = pendingMemory,
-            attachedMedia = attachedMedia,
-            handsFreeActive = handsFreeActive,
-            thinkHarder = thinkHarder,
-            draftInput = draftInput,
-            onConsumeDraft = { jarvisCore.consumeDraftInput() },
-            onEditMessage = { jarvisCore.requestEditMessage(it) },
-            onToggleBgMic = { jarvisCore.toggleForegroundWakeService(!foregroundServiceRunning) },
-            onToggleThinkHarder = { jarvisCore.toggleThinkHarder() },
-            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) },
-            onRegenerateMessage = { prompt -> jarvisCore.regenerateLastResponse(prompt) },
-            onOrbClick = { jarvisCore.toggleHandsFreeOrb() },
-            onStopSpeech = { jarvisCore.interruptSpeech() },
-            onSubmitCommand = { jarvisCore.submitCommand(it) },
-            onInspectScreen = { jarvisCore.inspectScreenNow() },
-            onLaunchPhotoPicker = onLaunchPhotoPicker,
-            onLaunchDocPicker = onLaunchDocPicker,
-            onClearAttachment = { jarvisCore.setAttachedMedia(null) },
-            onQuickTool = { tool, params -> jarvisCore.runDirectQuickTool(tool, params) },
-            onApproveMemory = { jarvisCore.approveMemorySuggestion() },
-            onDismissMemory = { jarvisCore.dismissMemorySuggestion() },
-            onDismissError = { jarvisCore.clearError() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onBackHome,
+            modifier = Modifier.testTag("${testTagPrefix}_back_home_btn")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back to Home",
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
         )
-
-        JarvisTab.HISTORY -> HistoryScreen(
-            messages = messages,
-            memories = memories,
-            notes = notes,
-            onClearHistory = { jarvisCore.clearHistory() },
-            onAddMemory = { cat, body -> jarvisCore.addManualMemory(cat, body) },
-            onDeleteMemory = { jarvisCore.deleteMemory(it) },
-            onClearMemories = { jarvisCore.clearAllMemories() },
-            onAddNote = { title, body -> jarvisCore.addNote(title, body) },
-            onDeleteNote = { jarvisCore.deleteNote(it) },
-            onEditMessage = onEditFromHistory,
-            onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) }
-        )
-
-        JarvisTab.TOOLS -> ToolsScreen(
-            telemetry = telemetry,
-            installedApps = installedApps,
-            registeredTools = jarvisCore.toolRegistry.getAllTools(),
-            contacts = contactResults,
-            notifications = activeNotifications,
-            accessibilityConnected = accessibilityConnected,
-            notificationAccessConnected = notificationAccessConnected,
-            onRefresh = { jarvisCore.refreshSystemSnapshot() },
-            onQuickTool = { tool, params -> jarvisCore.runDirectQuickTool(tool, params) },
-            onSearchContacts = { jarvisCore.searchContactsInDashboard(it) },
-            onLaunchApp = { pkg -> jarvisCore.runDirectQuickTool("open_app", mapOf("app_name" to pkg)) }
-        )
-
-        JarvisTab.SETTINGS -> SettingsScreen(
-            settings = settings,
-            permissionStatuses = permissionStatuses,
-            foregroundServiceRunning = foregroundServiceRunning,
-            bengaliVoiceAvailable = bengaliVoiceAvailable,
-            availableVoices = availableVoices,
-            activeVoiceLabel = activeVoiceLabel,
-            onUpdateName = { jarvisCore.updateAssistantName(it) },
-            onUpdateWakeWord = { jarvisCore.updateWakeWord(it) },
-            onUpdateLanguage = { jarvisCore.updateLanguageMode(it) },
-            onUpdateVoiceStyle = { jarvisCore.updateVoiceStyle(it) },
-            onUpdatePreferredVoice = { jarvisCore.updatePreferredVoice(it) },
-            onUpdateListeningMode = { jarvisCore.updateListeningMode(it) },
-            onUpdatePersonality = { jarvisCore.updatePersonality(it) },
-            onUpdateRate = { jarvisCore.updateTtsRate(it) },
-            onUpdatePitch = { jarvisCore.updateTtsPitch(it) },
-            onToggleAutoSpeak = { jarvisCore.setAutoSpeak(it) },
-            onToggleConfirmSensitive = { jarvisCore.setConfirmSensitive(it) },
-            onToggleForegroundService = { jarvisCore.toggleForegroundWakeService(it) },
-            onTestVoice = { jarvisCore.testAssistantVoice() },
-            onRequestPermission = onRequestPermission,
-            onOpenSettingsSection = { section ->
-                jarvisCore.runDirectQuickTool("open_settings", mapOf("section" to section))
-            },
-            onClearAllMemories = { jarvisCore.clearAllMemories() }
-        )
+        IconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier.testTag("${testTagPrefix}_drawer_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = "Open menu",
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }
 

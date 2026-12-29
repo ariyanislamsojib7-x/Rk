@@ -15,18 +15,18 @@ import kotlinx.coroutines.flow.Flow
 @Entity(tableName = "conversation_messages")
 data class ConversationMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val role: String, // "user" | "assistant" | "system"
+    val role: String,
     val text: String,
     val language: String = "en",
     val toolSummary: String? = null,
-    val executionStatus: String? = null, // "SUCCESS" | "FAILED" | "OPENED" | "CONFIRMED" | "CANCELLED"
+    val executionStatus: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "memories")
 data class MemoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val category: String, // "Preference" | "Contact Alias" | "Routine" | "Personal"
+    val category: String,
     val content: String,
     val approvedByUser: Boolean = true,
     val timestamp: Long = System.currentTimeMillis()
@@ -37,6 +37,25 @@ data class NoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val body: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val timeText: String,
+    val isDone: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "expenses")
+data class ExpenseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val amount: Double,
+    val category: String = "Mess",
+    val personName: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -88,19 +107,53 @@ interface NoteDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface ReminderDao {
+    @Query("SELECT * FROM reminders ORDER BY isDone ASC, timestamp DESC")
+    fun observeReminders(): Flow<List<ReminderEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(reminder: ReminderEntity): Long
+
+    @Query("UPDATE reminders SET isDone = :done WHERE id = :id")
+    suspend fun setDone(id: Long, done: Boolean)
+
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface ExpenseDao {
+    @Query("SELECT * FROM expenses ORDER BY timestamp DESC")
+    fun observeExpenses(): Flow<List<ExpenseEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(expense: ExpenseEntity): Long
+
+    @Query("DELETE FROM expenses WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM expenses")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ConversationMessageEntity::class,
         MemoryEntity::class,
-        NoteEntity::class
+        NoteEntity::class,
+        ReminderEntity::class,
+        ExpenseEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class JarvisDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun memoryDao(): MemoryDao
     abstract fun noteDao(): NoteDao
+    abstract fun reminderDao(): ReminderDao
+    abstract fun expenseDao(): ExpenseDao
 
     companion object {
         @Volatile

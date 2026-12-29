@@ -10,17 +10,31 @@ import androidx.lifecycle.viewModelScope
 import com.example.accessibility.AccessibilityController
 import com.example.accessibility.ScreenUnderstanding
 import com.example.ai.GeminiService
+import com.example.builder.ProjectBuilderService
+import com.example.builder.ProjectTemplate
+import com.example.builder.SavedProject
+import com.example.builder.TermuxBridge
+import com.example.builder.TermuxCommandPlan
+import com.example.builder.TermuxLaunchResult
+import com.example.data.AiProviderMode
 import com.example.data.AssistantSettings
 import com.example.data.ConversationMessageEntity
+import com.example.data.ExpenseEntity
 import com.example.data.JarvisDatabase
 import com.example.data.LanguageMode
 import com.example.data.MemoryEntity
 import com.example.data.MemoryManager
 import com.example.data.NoteEntity
+import com.example.data.ReminderEntity
 import com.example.data.SettingsManager
+import com.example.services.BatteryAnnouncerReceiver
+import com.example.services.BatteryEvent
 import com.example.services.ForegroundAssistantService
 import com.example.services.JarvisNotificationListenerService
+import com.example.services.LiveWeather
 import com.example.services.NotificationDigest
+import com.example.services.WeatherService
+import com.example.ui.theme.AppThemeId
 import com.example.tools.AndroidDeviceController
 import com.example.tools.AppLauncher
 import com.example.tools.AttachedMedia
@@ -74,6 +88,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val database = JarvisDatabase.getInstance(appContext)
     private val conversationDao = database.conversationDao()
     private val noteDao = database.noteDao()
+    private val reminderDao = database.reminderDao()
+    private val expenseDao = database.expenseDao()
 
     val settingsManager = SettingsManager(appContext)
     val memoryManager = MemoryManager(database.memoryDao())
@@ -85,9 +101,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val deviceController = AndroidDeviceController(appContext, appLauncher)
     val accessibilityController = AccessibilityController(appContext)
     val geminiService = GeminiService()
+    val projectBuilder = ProjectBuilderService(appContext)
+    val termuxBridge = TermuxBridge(appContext)
     val screenUnderstanding = ScreenUnderstanding(accessibilityController, geminiService)
     val voiceService = VoiceRecognitionService(appContext)
     val ttsManager = TextToSpeechManager(appContext)
+    private var batteryReceiver: BatteryAnnouncerReceiver? = null
     private val geminiTtsPlayer = GeminiTtsPlayer()
     private var ttsJob: Job? = null
     private var listenRetryJob: Job? = null
@@ -143,6 +162,36 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     val notes: StateFlow<List<NoteEntity>> = noteDao.observeNotes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reminders: StateFlow<List<ReminderEntity>> = reminderDao.observeReminders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val expenses: StateFlow<List<ExpenseEntity>> = expenseDao.observeExpenses()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _liveWeather = MutableStateFlow<LiveWeather?>(null)
+    val liveWeather: StateFlow<LiveWeather?> = _liveWeather.asStateFlow()
+
+    private val _savedProjects = MutableStateFlow<List<SavedProject>>(emptyList())
+    val savedProjects: StateFlow<List<SavedProject>> = _savedProjects.asStateFlow()
+
+    private val _builderBusy = MutableStateFlow(false)
+    val builderBusy: StateFlow<Boolean> = _builderBusy.asStateFlow()
+
+    private val _builderStatus = MutableStateFlow("")
+    val builderStatus: StateFlow<String> = _builderStatus.asStateFlow()
+
+    private val _builderError = MutableStateFlow<String?>(null)
+    val builderError: StateFlow<String?> = _builderError.asStateFlow()
+
+    private val _termuxPlan = MutableStateFlow<TermuxCommandPlan?>(null)
+    val termuxPlan: StateFlow<TermuxCommandPlan?> = _termuxPlan.asStateFlow()
+
+    private val _termuxBusy = MutableStateFlow(false)
+    val termuxBusy: StateFlow<Boolean> = _termuxBusy.asStateFlow()
+
+    private val _termuxStatus = MutableStateFlow("")
+    val termuxStatus: StateFlow<String> = _termuxStatus.asStateFlow()
 
     val accessibilityConnected: StateFlow<Boolean> = accessibilityController.isConnected
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
@@ -202,11 +251,179 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshSystemSnapshot()
+        refreshSavedProjects()
+        refreshWeather()
+        registerBatteryWatcher()
         viewModelScope.launch {
             ForegroundAssistantService.wakeTriggers.collect { heard ->
                 handleBackgroundWakeUtterance(heard)
             }
         }
+        viewModelScope.launch {
+            JarvisNotificationListenerService.incomingEvents.collect { digest ->
+                handleIncomingNotificationAnnouncement(digest)
+            }
+        }
+    }
+
+    private fun handleIncomingNotificationAnnouncement(digest: NotificationDigest) {
+        val s = settings.value
+        if (!s.automationEnabled || s.automationPaused) return
+        if (digest.isIncomingCall && s.callAnnounceEnabled) {
+            speakTemplate(s.callAnnounceTemplate, who = digest.title.ifBlank { "অপরিচিত নম্বর" }, owner = s.ownerName)
+            return
+        }
+        val pkg = digest.fullPackage.lowercase()
+        val appLabel = when {
+            (pkg.contains("whatsapp")) && s.msgAnnounceWhatsApp -> "WhatsApp"
+            (pkg.contains("telegram")) && s.msgAnnounceTelegram -> "Telegram"
+            (pkg.contains("orca") || pkg.contains("messenger")) && s.msgAnnounceMessenger -> "Messenger"
+            (pkg.contains("instagram")) && s.msgAnnounceInstagram -> "Instagram"
+            else -> null
+        } ?: return
+        val spoken = if (s.msgReadBody && digest.preview.isNotBlank() && !digest.preview.startsWith("[Sensitive")) {
+            "$appLabel থেকে ${digest.title} লিখেছেন: ${digest.preview.take(80)}"
+        } else {
+            "$appLabel থেকে ${digest.title}-এর একটি নতুন মেসেজ এসেছে।"
+        }
+        speakMessageAloud(spoken, "bn")
+    }
+
+    private fun registerBatteryWatcher() {
+        val receiver = BatteryAnnouncerReceiver { event ->
+            val s = settings.value
+            if (!s.automationEnabled || s.automationPaused || !s.batteryAnnounceEnabled) return@BatteryAnnouncerReceiver
+            when (event) {
+                is BatteryEvent.Plugged -> if (s.batteryPlugEnabled) {
+                    speakTemplate(s.batteryPlugTemplate, event.percent, s.ownerName)
+                }
+                is BatteryEvent.Unplugged -> if (s.batteryUnplugEnabled) {
+                    speakTemplate(s.batteryUnplugTemplate, event.percent, s.ownerName)
+                }
+                is BatteryEvent.LevelChanged -> {
+                    if (s.batteryLowEnabled && !event.isCharging && event.percent <= s.batteryLowPercent && !event.lowAlreadyAlerted) {
+                        batteryReceiver?.markLowAlerted(true)
+                        speakTemplate(s.batteryLowTemplate, event.percent, s.ownerName)
+                    } else if (event.percent > s.batteryLowPercent + 2) {
+                        batteryReceiver?.markLowAlerted(false)
+                    }
+                    if (s.batteryFullEnabled && event.isCharging && event.percent >= s.batteryFullPercent && !event.fullAlreadyAlerted) {
+                        batteryReceiver?.markFullAlerted(true)
+                        speakTemplate(s.batteryFullTemplate, event.percent, s.ownerName)
+                    } else if (event.percent < s.batteryFullPercent - 2) {
+                        batteryReceiver?.markFullAlerted(false)
+                    }
+                }
+            }
+        }
+        batteryReceiver = receiver
+        runCatching {
+            appContext.registerReceiver(receiver, BatteryAnnouncerReceiver.intentFilter())
+        }
+    }
+
+    fun speakTemplate(template: String, level: Int = _telemetry.value.batteryPercent, owner: String = settings.value.ownerName, who: String = "কেউ একজন") {
+        val spoken = template
+            .replace("{level}", level.toString())
+            .replace("{call}", owner.ifBlank { "বস" })
+            .replace("{who}", who)
+        speakMessageAloud(spoken, "bn")
+    }
+
+    fun refreshWeather() {
+        viewModelScope.launch {
+            val s = settings.value
+            val w = WeatherService.fetchCurrentWeather(s.weatherCity, s.weatherLat, s.weatherLon)
+            if (w != null) _liveWeather.value = w
+        }
+    }
+
+    fun selectWeatherCity(city: String, lat: Double, lon: Double) {
+        viewModelScope.launch {
+            settingsManager.updateWeatherCity(city, lat, lon)
+            val w = WeatherService.fetchCurrentWeather(city, lat, lon)
+            if (w != null) _liveWeather.value = w
+        }
+    }
+
+    fun refreshSavedProjects() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = projectBuilder.listSavedProjects()
+            _savedProjects.value = list
+        }
+    }
+
+    fun generateCodeProject(prompt: String, template: ProjectTemplate, projectName: String) {
+        if (_builderBusy.value) return
+        viewModelScope.launch {
+            _builderBusy.value = true
+            _builderError.value = null
+            _builderStatus.value = "Starting project generation…"
+            val result = projectBuilder.generateProject(prompt, template, projectName) { progress ->
+                _builderStatus.value = progress
+            }
+            _builderBusy.value = false
+            result.fold(
+                onSuccess = { saved ->
+                    _builderStatus.value = "Created ${saved.files.size} files in \"${saved.title}\""
+                    refreshSavedProjects()
+                    _systemEvents.tryEmit(SystemEvent.ShowToast("Project created (${saved.files.size} files)!"))
+                },
+                onFailure = { err ->
+                    _builderError.value = err.localizedMessage ?: "Project generation failed."
+                    _builderStatus.value = ""
+                }
+            )
+        }
+    }
+
+    fun deleteSavedProject(project: SavedProject) {
+        viewModelScope.launch(Dispatchers.IO) {
+            projectBuilder.deleteProject(project)
+            refreshSavedProjects()
+        }
+    }
+
+    fun shareSavedProjectZip(project: SavedProject) {
+        val res = projectBuilder.exportAndShareZip(project)
+        res.onFailure {
+            _systemEvents.tryEmit(SystemEvent.ShowToast("ZIP export failed: ${it.localizedMessage}"))
+        }
+    }
+
+    fun readProjectFile(project: SavedProject, relativePath: String): String =
+        projectBuilder.readFile(project, relativePath)
+
+    fun isTermuxInstalled(): Boolean = termuxBridge.isTermuxInstalled()
+
+    fun generateTermuxCommand(goal: String) {
+        if (goal.isBlank() || _termuxBusy.value) return
+        viewModelScope.launch {
+            _termuxBusy.value = true
+            _termuxStatus.value = "Generating Termux command…"
+            val res = termuxBridge.generateCommand(goal)
+            _termuxBusy.value = false
+            res.fold(
+                onSuccess = { plan ->
+                    _termuxPlan.value = plan
+                    _termuxStatus.value = plan.explanation
+                },
+                onFailure = { err ->
+                    _termuxStatus.value = "Failed: ${err.localizedMessage}"
+                }
+            )
+        }
+    }
+
+    fun runTermuxCommand(command: String) {
+        val outcome = termuxBridge.runOrOpenInTermux(command)
+        val msg = when (outcome) {
+            is TermuxLaunchResult.Executed -> outcome.message
+            is TermuxLaunchResult.CopiedAndOpened -> outcome.message
+            is TermuxLaunchResult.CopiedOnly -> outcome.message
+        }
+        _termuxStatus.value = msg
+        _systemEvents.tryEmit(SystemEvent.ShowToast(msg))
     }
 
     fun refreshSystemSnapshot() {
@@ -709,7 +926,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         if (v.isNotBlank()) appendLine("$k: $v")
                     }
                 }.trim(),
-                warningNote = "Jarvis asks confirmation before sensitive operations.",
+                warningNote = "${currentSettings.assistantName} asks confirmation before sensitive operations.",
                 actionType = call.toolName,
                 toolCall = call
             )
@@ -1129,7 +1346,51 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun addReminder(title: String, timeText: String) {
+        if (title.isBlank()) return
+        viewModelScope.launch { reminderDao.insert(ReminderEntity(title = title.trim(), timeText = timeText.ifBlank { "Today" })) }
+    }
+    fun toggleReminderDone(id: Long, done: Boolean) = viewModelScope.launch { reminderDao.setDone(id, done) }
+    fun deleteReminder(id: Long) = viewModelScope.launch { reminderDao.deleteById(id) }
+
+    fun addExpense(title: String, amount: Double, category: String, personName: String) {
+        if (title.isBlank() || amount <= 0.0) return
+        viewModelScope.launch {
+            expenseDao.insert(ExpenseEntity(title = title.trim(), amount = amount, category = category, personName = personName.trim()))
+        }
+    }
+    fun deleteExpense(id: Long) = viewModelScope.launch { expenseDao.deleteById(id) }
+    fun clearExpenses() = viewModelScope.launch { expenseDao.clearAll() }
+
     fun updateAssistantName(name: String) = viewModelScope.launch { settingsManager.updateAssistantName(name) }
+    fun updateOwnerName(name: String) = viewModelScope.launch { settingsManager.updateOwnerName(name) }
+    fun updateDashboardTitle(title: String) = viewModelScope.launch { settingsManager.updateDashboardTitle(title) }
+    fun updateProfilePhotoPath(path: String) = viewModelScope.launch { settingsManager.updateProfilePhotoPath(path) }
+    fun updateThemeId(themeId: AppThemeId) = viewModelScope.launch { settingsManager.updateThemeId(themeId) }
+    fun updateAiProvider(mode: AiProviderMode) = viewModelScope.launch { settingsManager.updateAiProvider(mode) }
+    fun updateCustomGeminiKey(key: String) = viewModelScope.launch { settingsManager.updateCustomGeminiKey(key) }
+    fun updateCustomGroqKey(key: String) = viewModelScope.launch { settingsManager.updateCustomGroqKey(key) }
+    fun setAutoFailoverProvider(enabled: Boolean) = viewModelScope.launch { settingsManager.setAutoFailoverProvider(enabled) }
+    fun setAutomationEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setAutomationEnabled(enabled) }
+    fun setAutomationPaused(paused: Boolean) = viewModelScope.launch { settingsManager.setAutomationPaused(paused) }
+    fun setMsgAnnounceWhatsApp(enabled: Boolean) = viewModelScope.launch { settingsManager.setMsgAnnounceWhatsApp(enabled) }
+    fun setMsgAnnounceTelegram(enabled: Boolean) = viewModelScope.launch { settingsManager.setMsgAnnounceTelegram(enabled) }
+    fun setMsgAnnounceMessenger(enabled: Boolean) = viewModelScope.launch { settingsManager.setMsgAnnounceMessenger(enabled) }
+    fun setMsgAnnounceInstagram(enabled: Boolean) = viewModelScope.launch { settingsManager.setMsgAnnounceInstagram(enabled) }
+    fun setMsgReadBody(enabled: Boolean) = viewModelScope.launch { settingsManager.setMsgReadBody(enabled) }
+    fun setCallAnnounceEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setCallAnnounceEnabled(enabled) }
+    fun updateCallAnnounceTemplate(tpl: String) = viewModelScope.launch { settingsManager.updateCallAnnounceTemplate(tpl) }
+    fun setBatteryAnnounceEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setBatteryAnnounceEnabled(enabled) }
+    fun setBatteryPlugEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setBatteryPlugEnabled(enabled) }
+    fun setBatteryUnplugEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setBatteryUnplugEnabled(enabled) }
+    fun setBatteryLowEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setBatteryLowEnabled(enabled) }
+    fun setBatteryLowPercent(pct: Int) = viewModelScope.launch { settingsManager.setBatteryLowPercent(pct) }
+    fun setBatteryFullEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.setBatteryFullEnabled(enabled) }
+    fun setBatteryFullPercent(pct: Int) = viewModelScope.launch { settingsManager.setBatteryFullPercent(pct) }
+    fun updateBatteryPlugTemplate(tpl: String) = viewModelScope.launch { settingsManager.updateBatteryPlugTemplate(tpl) }
+    fun updateBatteryUnplugTemplate(tpl: String) = viewModelScope.launch { settingsManager.updateBatteryUnplugTemplate(tpl) }
+    fun updateBatteryLowTemplate(tpl: String) = viewModelScope.launch { settingsManager.updateBatteryLowTemplate(tpl) }
+    fun updateBatteryFullTemplate(tpl: String) = viewModelScope.launch { settingsManager.updateBatteryFullTemplate(tpl) }
     fun updateWakeWord(word: String) = viewModelScope.launch { settingsManager.updateWakeWord(word) }
     fun updateLanguageMode(mode: LanguageMode) = viewModelScope.launch { settingsManager.updateLanguageMode(mode) }
     fun updateVoiceStyle(style: com.example.data.VoiceStyle) = viewModelScope.launch { settingsManager.updateVoiceStyle(style) }
@@ -1142,6 +1403,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateTtsPitch(pitch: Float) = viewModelScope.launch { settingsManager.updateTtsPitch(pitch) }
 
     override fun onCleared() {
+        batteryReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
         stopAllSpeech()
         voiceService.release()
         ttsManager.release()

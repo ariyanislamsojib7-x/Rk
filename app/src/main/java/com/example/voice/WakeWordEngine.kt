@@ -152,6 +152,18 @@ class WakeWordEngine(private val context: Context) {
         val variants = buildSet {
             add(wakePhrase)
             add(assistantAlias)
+            add("hey $assistantAlias")
+            add("hi $assistantAlias")
+            add("ok $assistantAlias")
+            if (wakePhrase.contains("taspiya") || assistantAlias.contains("taspiya")) {
+                add("hey taspiya")
+                add("hi taspiya")
+                add("ok taspiya")
+                add("taspiya")
+                add("তাসপিয়া")
+                add("তাসপিয়া")
+                add("হেই তাসপিয়া")
+            }
             if (wakePhrase.contains("jarvis") || assistantAlias.contains("jarvis")) {
                 add("hey jarvis")
                 add("hi jarvis")

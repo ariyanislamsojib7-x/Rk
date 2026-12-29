@@ -3,8 +3,11 @@ package com.example.services
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class NotificationDigest(
@@ -12,7 +15,9 @@ data class NotificationDigest(
     val appPackage: String,
     val title: String,
     val preview: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val fullPackage: String = "",
+    val isIncomingCall: Boolean = false
 )
 
 /**
@@ -36,6 +41,28 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         refreshNotifications()
+        if (sbn == null || sbn.packageName == packageName) return
+        val notification = sbn.notification ?: return
+        val isCall = notification.category == Notification.CATEGORY_CALL
+        if (sbn.isOngoing && !isCall) return
+        val extras = notification.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val combined = "$title $text".lowercase()
+        if (title.isEmpty() && text.isEmpty()) return
+        val isSensitive = sensitiveTokens.any { combined.contains(it) }
+        val safeText = if (isSensitive) "[Sensitive code hidden for privacy]" else text.take(120)
+        _incomingEvents.tryEmit(
+            NotificationDigest(
+                key = sbn.key,
+                appPackage = sbn.packageName.substringAfterLast('.'),
+                title = title.ifEmpty { "Notification" },
+                preview = safeText,
+                timestamp = sbn.postTime,
+                fullPackage = sbn.packageName,
+                isIncomingCall = isCall
+            )
+        )
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -62,7 +89,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     appPackage = sbn.packageName.substringAfterLast('.'),
                     title = title.ifEmpty { "Notification" },
                     preview = safeText,
-                    timestamp = sbn.postTime
+                    timestamp = sbn.postTime,
+                    fullPackage = sbn.packageName,
+                    isIncomingCall = sbn.notification.category == Notification.CATEGORY_CALL
                 )
             }
             .sortedByDescending { it.timestamp }
@@ -76,5 +105,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         private val _activeDigest = MutableStateFlow<List<NotificationDigest>>(emptyList())
         val activeDigest: StateFlow<List<NotificationDigest>> = _activeDigest.asStateFlow()
+
+        private val _incomingEvents = MutableSharedFlow<NotificationDigest>(extraBufferCapacity = 8)
+        val incomingEvents: SharedFlow<NotificationDigest> = _incomingEvents.asSharedFlow()
     }
 }

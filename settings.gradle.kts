@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Jarvis Ultimate"
+rootProject.name = "Taspiya Ai"
 
 include(":app")
