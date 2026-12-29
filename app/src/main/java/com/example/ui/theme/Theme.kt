@@ -1,10 +1,12 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -115,6 +117,58 @@ private fun schemeForTheme(themeId: AppThemeId): ColorScheme {
     )
 }
 
+enum class AppAppearanceMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("System")
+}
+
+private fun lightSchemeForTheme(themeId: AppThemeId): ColorScheme {
+    val primary = when (themeId) {
+        AppThemeId.MIDNIGHT_BLUE -> Color(0xFF0284C7)
+        AppThemeId.ROSE_BLOSSOM -> Color(0xFFDB2777)
+        AppThemeId.EMERALD_NIGHT -> Color(0xFF059669)
+        AppThemeId.AURORA_GALAXY -> Color(0xFF6D28D9)
+    }
+    val secondary = when (themeId) {
+        AppThemeId.MIDNIGHT_BLUE -> Color(0xFF4F46E5)
+        AppThemeId.ROSE_BLOSSOM -> Color(0xFF9333EA)
+        AppThemeId.EMERALD_NIGHT -> Color(0xFF0D9488)
+        AppThemeId.AURORA_GALAXY -> Color(0xFF0284C7)
+    }
+    return lightColorScheme(
+        primary = primary,
+        onPrimary = Color.White,
+        primaryContainer = primary.copy(alpha = 0.14f),
+        onPrimaryContainer = Color(0xFF1A1038),
+        secondary = secondary,
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE8EDFF),
+        onSecondaryContainer = Color(0xFF121833),
+        tertiary = Color(0xFFC026D3),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFFCE7F3),
+        onTertiaryContainer = Color(0xFF3A0D32),
+        background = Color(0xFFF5F6FF),
+        onBackground = Color(0xFF12142B),
+        surface = Color(0xFFFFFFFF),
+        onSurface = Color(0xFF12142B),
+        surfaceVariant = Color(0xFFEBEEFA),
+        onSurfaceVariant = Color(0xFF4B5578),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF7F8FF),
+        surfaceContainer = Color(0xFFFFFFFF),
+        surfaceContainerHigh = Color(0xFFECEFFA),
+        surfaceContainerHighest = Color(0xFFDEE3F6),
+        outline = Color(0xFFCDD4EB),
+        outlineVariant = Color(0xFFE0E4F3),
+        error = Color(0xFFDC2626),
+        onError = Color.White,
+        errorContainer = Color(0xFFFEE2E2),
+        onErrorContainer = Color(0xFF7F1D1D)
+    )
+}
+
 val JarvisShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
@@ -125,10 +179,17 @@ val JarvisShapes = Shapes(
 @Composable
 fun JarvisUltimateTheme(
     themeId: AppThemeId = AppThemeId.AURORA_GALAXY,
+    appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
     content: @Composable () -> Unit
 ) {
+    val useDark = when (appearanceMode) {
+        AppAppearanceMode.DARK -> true
+        AppAppearanceMode.LIGHT -> false
+        AppAppearanceMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val scheme = if (useDark) schemeForTheme(themeId) else lightSchemeForTheme(themeId)
     MaterialTheme(
-        colorScheme = schemeForTheme(themeId),
+        colorScheme = scheme,
         typography = JarvisTypography,
         shapes = JarvisShapes,
         content = content

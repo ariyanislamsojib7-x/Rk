@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.AppAppearanceMode
 import com.example.ui.theme.AppThemeId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -17,9 +18,43 @@ import kotlinx.coroutines.flow.map
 private val Context.jarvisDataStore: DataStore<Preferences> by preferencesDataStore(name = "jarvis_settings")
 
 enum class LanguageMode(val label: String, val code: String) {
-    AUTO("Auto (বাংলা + EN)", "auto"),
+    AUTO("Auto (বাংলা + EN + हिन्दी)", "auto"),
     BENGALI("বাংলা (Bengali)", "bn"),
-    ENGLISH("English", "en")
+    ENGLISH("English", "en"),
+    HINDI("हिन्दी (Hindi)", "hi")
+}
+
+enum class CharacterBackground(val label: String, val subtitle: String) {
+    PURPLE_ROOM("Main Room", "Violet butterfly bedroom studio"),
+    STARLIGHT_BALCONY("Starlight Balcony", "Night skyline with crescent moon"),
+    AURORA_STUDIO("Aurora Studio", "Pastel aurora & glowing desk")
+}
+
+enum class CharacterAvatar(val label: String) {
+    MAIN_HERO("Full Companion"),
+    WAVE_PORTRAIT("Wave Portrait"),
+    CHIBI_DOLL("Chibi Doll")
+}
+
+enum class VoiceProviderMode(val label: String, val subtitle: String) {
+    GEMINI_VOICE("Gemini Natural Voice", "Built-in human female/male voices"),
+    ELEVENLABS("ElevenLabs Voice", "Optional custom neural voice (API key)"),
+    DEVICE_TTS("Android Device TTS", "Fast offline system speech engine")
+}
+
+enum class TasfiaPose(val index: Int, val label: String, val moodTag: String) {
+    NORMAL(0, "Normal Standing", "Calm & Ready"),
+    HAPPY(1, "Happy", "Cheerful"),
+    TALKING(2, "Talking", "Speaking"),
+    LISTENING(3, "Listening", "Attentive"),
+    GREETING(4, "Greeting", "Welcoming"),
+    THINKING(5, "Thinking", "Analyzing"),
+    RELAXED(6, "Relaxed", "Cozy"),
+    SPECIAL(7, "Special", "Sparkling");
+
+    companion object {
+        fun fromIndex(index: Int): TasfiaPose = entries.getOrElse(index.coerceIn(0, entries.lastIndex)) { NORMAL }
+    }
 }
 
 enum class VoiceStyle(
@@ -51,13 +86,15 @@ enum class AiProviderMode(val label: String, val subtitle: String) {
 }
 
 data class AssistantSettings(
-    val assistantName: String = "Taspiya",
+    val assistantName: String = "Tasfia",
     val ownerName: String = "Boss",
-    val dashboardTitle: String = "Taspiya Ai",
+    val dashboardTitle: String = "TASFIA AI",
     val profilePhotoPath: String = "",
-    val wakeWord: String = "Hey Taspiya",
+    val wakeWord: String = "Hey Tasfia",
+    val sleepWord: String = "Sleep Tasfia",
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val voiceStyle: VoiceStyle = VoiceStyle.GEMINI_FEMALE,
+    val voiceProvider: VoiceProviderMode = VoiceProviderMode.GEMINI_VOICE,
     val listeningMode: ListeningMode = ListeningMode.CONTINUOUS,
     val backgroundListeningEnabled: Boolean = false,
     val autoSpeakResponses: Boolean = true,
@@ -107,7 +144,25 @@ data class AssistantSettings(
     val githubAvatarUrl: String = "",
     val githubSelectedRepo: String = "",
     // Ultra-fast voice response mode
-    val instantVoiceMode: Boolean = true
+    val instantVoiceMode: Boolean = true,
+    // Appearance & Theme Mode (Dark / Light / System)
+    val appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK,
+    // 8-Pose Character Studio Customization
+    val characterPoseIndex: Int = 0,
+    val characterBackground: CharacterBackground = CharacterBackground.PURPLE_ROOM,
+    val characterAvatar: CharacterAvatar = CharacterAvatar.MAIN_HERO,
+    val characterAnimSpeed: Float = 1.0f,
+    val characterScale: Float = 1.0f,
+    val characterOpacity: Float = 1.0f,
+    val characterIdleAnim: Boolean = true,
+    val characterGreetingAnim: Boolean = true,
+    val characterVisible: Boolean = true,
+    // Optional ElevenLabs & Model Config
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
+    val geminiModelId: String = "gemini-2.5-flash",
+    val customInstructions: String = "",
+    val onboardingCompleted: Boolean = false
 )
 
 class SettingsManager(private val context: Context) {
@@ -162,16 +217,37 @@ class SettingsManager(private val context: Context) {
         val GH_AVATAR = stringPreferencesKey("github_avatar_url")
         val GH_REPO = stringPreferencesKey("github_selected_repo")
         val INSTANT_VOICE = booleanPreferencesKey("instant_voice_mode")
+        val SLEEP_WORD = stringPreferencesKey("sleep_word")
+        val VOICE_PROVIDER = stringPreferencesKey("voice_provider")
+        val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
+        val CHAR_POSE = intPreferencesKey("char_pose_index")
+        val CHAR_BG = stringPreferencesKey("char_background")
+        val CHAR_AVATAR = stringPreferencesKey("char_avatar")
+        val CHAR_ANIM_SPEED = floatPreferencesKey("char_anim_speed")
+        val CHAR_SCALE = floatPreferencesKey("char_scale")
+        val CHAR_OPACITY = floatPreferencesKey("char_opacity")
+        val CHAR_IDLE_ANIM = booleanPreferencesKey("char_idle_anim")
+        val CHAR_GREET_ANIM = booleanPreferencesKey("char_greeting_anim")
+        val CHAR_VISIBLE = booleanPreferencesKey("char_visible")
+        val ELEVEN_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVEN_VOICE = stringPreferencesKey("elevenlabs_voice_id")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
+        val CUSTOM_INSTRUCTIONS = stringPreferencesKey("custom_instructions")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
     }
 
     val settings: Flow<AssistantSettings> = context.jarvisDataStore.data.map { prefs ->
         val d = AssistantSettings()
+        val rawAssistant = prefs[Keys.ASSISTANT_NAME] ?: d.assistantName
+        val rawTitle = prefs[Keys.DASHBOARD_TITLE] ?: d.dashboardTitle
+        val rawWake = prefs[Keys.WAKE_WORD] ?: d.wakeWord
         AssistantSettings(
-            assistantName = prefs[Keys.ASSISTANT_NAME] ?: d.assistantName,
+            assistantName = if (rawAssistant.equals("Taspiya", true) || rawAssistant.equals("Jarvis", true)) "Tasfia" else rawAssistant,
             ownerName = prefs[Keys.OWNER_NAME] ?: d.ownerName,
-            dashboardTitle = prefs[Keys.DASHBOARD_TITLE] ?: d.dashboardTitle,
+            dashboardTitle = if (rawTitle.equals("Taspiya Ai", true) || rawTitle.equals("Jarvis Ultimate", true)) "TASFIA AI" else rawTitle,
             profilePhotoPath = prefs[Keys.PROFILE_PHOTO_PATH] ?: "",
-            wakeWord = prefs[Keys.WAKE_WORD] ?: d.wakeWord,
+            wakeWord = if (rawWake.equals("Hey Taspiya", true) || rawWake.equals("Hey Jarvis", true)) "Hey Tasfia" else rawWake,
+            sleepWord = prefs[Keys.SLEEP_WORD] ?: d.sleepWord,
             languageMode = runCatching {
                 LanguageMode.valueOf(prefs[Keys.LANGUAGE_MODE] ?: d.languageMode.name)
             }.getOrDefault(d.languageMode),
@@ -183,6 +259,9 @@ class SettingsManager(private val context: Context) {
                     saved
                 }
             }.getOrDefault(VoiceStyle.GEMINI_FEMALE),
+            voiceProvider = runCatching {
+                VoiceProviderMode.valueOf(prefs[Keys.VOICE_PROVIDER] ?: d.voiceProvider.name)
+            }.getOrDefault(d.voiceProvider),
             listeningMode = runCatching {
                 ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: d.listeningMode.name)
             }.getOrDefault(d.listeningMode),
@@ -231,7 +310,28 @@ class SettingsManager(private val context: Context) {
             githubUsername = prefs[Keys.GH_USER] ?: "",
             githubAvatarUrl = prefs[Keys.GH_AVATAR] ?: "",
             githubSelectedRepo = prefs[Keys.GH_REPO] ?: "",
-            instantVoiceMode = prefs[Keys.INSTANT_VOICE] ?: d.instantVoiceMode
+            instantVoiceMode = prefs[Keys.INSTANT_VOICE] ?: d.instantVoiceMode,
+            appearanceMode = runCatching {
+                AppAppearanceMode.valueOf(prefs[Keys.APPEARANCE_MODE] ?: d.appearanceMode.name)
+            }.getOrDefault(d.appearanceMode),
+            characterPoseIndex = prefs[Keys.CHAR_POSE] ?: d.characterPoseIndex,
+            characterBackground = runCatching {
+                CharacterBackground.valueOf(prefs[Keys.CHAR_BG] ?: d.characterBackground.name)
+            }.getOrDefault(d.characterBackground),
+            characterAvatar = runCatching {
+                CharacterAvatar.valueOf(prefs[Keys.CHAR_AVATAR] ?: d.characterAvatar.name)
+            }.getOrDefault(d.characterAvatar),
+            characterAnimSpeed = (prefs[Keys.CHAR_ANIM_SPEED] ?: d.characterAnimSpeed).coerceIn(0.4f, 2.0f),
+            characterScale = (prefs[Keys.CHAR_SCALE] ?: d.characterScale).coerceIn(0.75f, 1.25f),
+            characterOpacity = (prefs[Keys.CHAR_OPACITY] ?: d.characterOpacity).coerceIn(0.35f, 1.0f),
+            characterIdleAnim = prefs[Keys.CHAR_IDLE_ANIM] ?: d.characterIdleAnim,
+            characterGreetingAnim = prefs[Keys.CHAR_GREET_ANIM] ?: d.characterGreetingAnim,
+            characterVisible = prefs[Keys.CHAR_VISIBLE] ?: d.characterVisible,
+            elevenLabsApiKey = prefs[Keys.ELEVEN_KEY] ?: "",
+            elevenLabsVoiceId = prefs[Keys.ELEVEN_VOICE] ?: d.elevenLabsVoiceId,
+            geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
+            customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false
         )
     }
 
@@ -326,6 +426,23 @@ class SettingsManager(private val context: Context) {
         }
     }
     suspend fun setInstantVoiceMode(enabled: Boolean) = editBool(Keys.INSTANT_VOICE, enabled)
+    suspend fun updateSleepWord(word: String) = editString(Keys.SLEEP_WORD, word.trim().take(32).ifEmpty { "Sleep Tasfia" })
+    suspend fun updateVoiceProvider(mode: VoiceProviderMode) = editString(Keys.VOICE_PROVIDER, mode.name)
+    suspend fun updateAppearanceMode(mode: AppAppearanceMode) = editString(Keys.APPEARANCE_MODE, mode.name)
+    suspend fun updateCharacterPose(index: Int) = editInt(Keys.CHAR_POSE, index.coerceIn(0, 7))
+    suspend fun updateCharacterBackground(bg: CharacterBackground) = editString(Keys.CHAR_BG, bg.name)
+    suspend fun updateCharacterAvatar(avatar: CharacterAvatar) = editString(Keys.CHAR_AVATAR, avatar.name)
+    suspend fun updateCharacterAnimSpeed(speed: Float) = context.jarvisDataStore.edit { it[Keys.CHAR_ANIM_SPEED] = speed.coerceIn(0.4f, 2.0f) }
+    suspend fun updateCharacterScale(scale: Float) = context.jarvisDataStore.edit { it[Keys.CHAR_SCALE] = scale.coerceIn(0.75f, 1.25f) }
+    suspend fun updateCharacterOpacity(alpha: Float) = context.jarvisDataStore.edit { it[Keys.CHAR_OPACITY] = alpha.coerceIn(0.35f, 1.0f) }
+    suspend fun setCharacterIdleAnim(enabled: Boolean) = editBool(Keys.CHAR_IDLE_ANIM, enabled)
+    suspend fun setCharacterGreetingAnim(enabled: Boolean) = editBool(Keys.CHAR_GREET_ANIM, enabled)
+    suspend fun setCharacterVisible(enabled: Boolean) = editBool(Keys.CHAR_VISIBLE, enabled)
+    suspend fun updateElevenLabsApiKey(key: String) = editString(Keys.ELEVEN_KEY, key.trim())
+    suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
+    suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().ifEmpty { "gemini-2.5-flash" })
+    suspend fun updateCustomInstructions(text: String) = editString(Keys.CUSTOM_INSTRUCTIONS, text.trim().take(600))
+    suspend fun setOnboardingCompleted(done: Boolean) = editBool(Keys.ONBOARDING_DONE, done)
 
     private suspend fun editString(key: Preferences.Key<String>, value: String) {
         context.jarvisDataStore.edit { it[key] = value }

@@ -17,13 +17,17 @@ class TaskPlanner(private val toolRegistry: ToolRegistry) {
         hasCallPermission: Boolean,
         hasAttachedImage: Boolean
     ): String = buildString {
-        appendLine("You are ${settings.assistantName}, a native Android AI assistant. Convert Bengali, English, or Banglish commands into JSON tool calls. Style: ${settings.personalityNote}")
+        appendLine("You are ${settings.assistantName}, a native Android AI assistant. Convert Bengali, Hindi, English, or Banglish commands into JSON tool calls. Style: ${settings.personalityNote}")
         val langRule = when (settings.languageMode) {
             LanguageMode.BENGALI -> "Always reply in natural Bengali (বাংলা)."
+            LanguageMode.HINDI -> "Always reply in natural Hindi (हिन्दी)."
             LanguageMode.ENGLISH -> "Always reply in concise English."
-            LanguageMode.AUTO -> "Reply in Bengali for Bengali/Banglish input, else crisp English."
+            LanguageMode.AUTO -> "Reply in Bengali for Bengali/Banglish input, Hindi for Hindi input, else crisp English."
         }
         appendLine("LANG: $langRule")
+        if (settings.customInstructions.isNotBlank()) {
+            appendLine("USER INSTRUCTIONS: ${settings.customInstructions}")
+        }
         if (settings.voiceStyle.preferFemale) {
             appendLine("VOICE: Always respond in graceful, polite, articulate, pure standard Bengali (শুদ্ধ ও মার্জিত প্রমিত বাংলা) or crisp professional English—matching Google Gemini's warm, polished female voice tone. Keep spokenReply brief (1-2 smooth natural sentences) for instant speech.")
         } else {

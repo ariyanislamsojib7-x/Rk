@@ -165,16 +165,8 @@ fun CompanionHomeScreen(
             .fillMaxSize()
             .background(deepNavy)
     ) {
-        // Layer 1: Softly blurred edge-to-edge ambient room backdrop (fills behind status & nav bars seamlessly with NO dark black bars!)
-        Image(
-            painter = painterResource(id = R.drawable.taspiya_home_hero),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(22.dp)
-        )
+        // Layer 1: Dynamic room backdrop selected in Character Studio (fills behind status & nav bars seamlessly!)
+        TasfiaAnimatedBackdrop(background = settings.characterBackground)
 
         // Subtle atmospheric veil over the blurred outer room backdrop only
         Box(
@@ -327,43 +319,24 @@ fun CompanionHomeScreen(
                 )
             }
 
-            // Middle Slot: Sharp uncropped hero image (head directly below subtitle, white sneakers cleanly above mic!)
+            // Middle Slot: Sharp animated 8-pose character (head directly below subtitle, white sneakers cleanly above mic!)
+            val livePose = resolveLivePose(
+                defaultPoseIndex = settings.characterPoseIndex,
+                phase = phase,
+                handsFreeActive = handsFreeActive,
+                isSleeping = false
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.taspiya_home_hero),
-                    contentDescription = "${settings.assistantName} AI Companion",
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
+                TasfiaCharacterStage(
+                    settings = settings,
+                    pose = livePose,
+                    showMoodChip = true,
+                    onCharacterTap = onOpenBuilder
                 )
-
-                // Soft glowing lavender/white floating sparkles
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val seeds = listOf(
-                        Triple(0.06f, 0.70f, 8f),
-                        Triple(0.14f, 0.44f, 5f),
-                        Triple(0.28f, 0.62f, 4f),
-                        Triple(0.84f, 0.56f, 6f),
-                        Triple(0.92f, 0.34f, 5f),
-                        Triple(0.36f, 0.52f, 4f),
-                        Triple(0.90f, 0.66f, 6f)
-                    )
-                    seeds.forEachIndexed { idx, (fx, fy, r) ->
-                        val drift = sin(sparklePhase + idx * 1.1f) * 8f
-                        val alpha = 0.25f + 0.30f * ((sin(sparklePhase * 1.3f + idx * 0.9f) + 1f) * 0.5f)
-                        drawCircle(
-                            color = if (idx % 2 == 0) Color(0xFFE9D5FF).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
-                            radius = r * density * 0.42f,
-                            center = Offset(w * fx, h * fy + drift)
-                        )
-                    }
-                }
 
                 // Light feather shadow right above her head (directly under "Your Voice, My World")
                 Box(

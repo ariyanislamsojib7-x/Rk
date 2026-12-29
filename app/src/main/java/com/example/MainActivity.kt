@@ -57,24 +57,34 @@ import com.example.core.SystemEvent
 import com.example.services.ForegroundAssistantService
 import com.example.tools.AttachedMedia
 import com.example.ui.AiEngineScreen
+import com.example.ui.ApiConfigScreen
 import com.example.ui.AutomationScreen
 import com.example.ui.BatteryAnnouncerScreen
 import com.example.ui.BuilderScreen
+import com.example.ui.CameraVisionScreen
+import com.example.ui.CharacterCustomizationScreen
+import com.example.ui.CharacterShowcaseScreen
 import com.example.ui.CompanionHomeScreen
 import com.example.ui.CoreScreen
 import com.example.ui.GitHubScreen
 import com.example.ui.HistoryScreen
+import com.example.ui.InfoPolicyScreen
 import com.example.ui.JarvisConfirmationDialog
 import com.example.ui.MessExpensesScreen
 import com.example.ui.MessagesCallsScreen
+import com.example.ui.OnboardingScreen
 import com.example.ui.PermissionsHubScreen
 import com.example.ui.ProfileScreen
 import com.example.ui.RemindersScreen
+import com.example.ui.SettingsHubScreen
 import com.example.ui.SettingsScreen
+import com.example.ui.SplashScreen
 import com.example.ui.TaspiyaDrawerContent
 import com.example.ui.TaspiyaScreen
 import com.example.ui.ThemesScreen
 import com.example.ui.ToolsScreen
+import com.example.ui.VoiceAssistantScreen
+import com.example.ui.resolveLivePose
 import com.example.ui.theme.JarvisUltimateTheme
 import kotlinx.coroutines.launch
 import java.io.File
@@ -99,9 +109,22 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by jarvisCore.settings.collectAsStateWithLifecycle()
-            JarvisUltimateTheme(themeId = settings.themeId) {
+            var showSplash by rememberSaveable { mutableStateOf(true) }
+            JarvisUltimateTheme(
+                themeId = settings.themeId,
+                appearanceMode = settings.appearanceMode
+            ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    TaspiyaApp(jarvisCore = jarvisCore)
+                    when {
+                        showSplash -> SplashScreen(onFinished = { showSplash = false })
+                        !settings.onboardingCompleted -> OnboardingScreen(
+                            onComplete = { jarvisCore.completeOnboarding() },
+                            onSetupPermissions = {
+                                jarvisCore.completeOnboarding()
+                            }
+                        )
+                        else -> TaspiyaApp(jarvisCore = jarvisCore)
+                    }
                 }
             }
         }
@@ -184,6 +207,11 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val githubBusy by jarvisCore.githubBusy.collectAsStateWithLifecycle()
     val githubStatus by jarvisCore.githubStatus.collectAsStateWithLifecycle()
     val githubError by jarvisCore.githubError.collectAsStateWithLifecycle()
+    val visionBusy by jarvisCore.visionBusy.collectAsStateWithLifecycle()
+    val visionResult by jarvisCore.visionResult.collectAsStateWithLifecycle()
+    val visionError by jarvisCore.visionError.collectAsStateWithLifecycle()
+    val apiTestStatus by jarvisCore.apiTestStatus.collectAsStateWithLifecycle()
+    val apiTestError by jarvisCore.apiTestError.collectAsStateWithLifecycle()
     val lastToolTrace by jarvisCore.lastToolTrace.collectAsStateWithLifecycle()
     val pendingConfirmation by jarvisCore.pendingConfirmation.collectAsStateWithLifecycle()
     val pendingMemory by jarvisCore.pendingMemorySuggestion.collectAsStateWithLifecycle()
@@ -311,8 +339,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     }
 
     val openCameraVision = {
-        currentScreen = TaspiyaScreen.CHAT
-        jarvisCore.runDirectQuickTool("open_camera", emptyMap())
+        currentScreen = TaspiyaScreen.CAMERA_VISION
     }
 
     ModalNavigationDrawer(
@@ -670,6 +697,113 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                         )
                     }
                 }
+
+                TaspiyaScreen.CHARACTER_SHOWCASE -> CharacterShowcaseScreen(
+                    settings = settings,
+                    livePose = resolveLivePose(settings.characterPoseIndex, phase, handsFreeActive, false),
+                    onSelectPose = { jarvisCore.updateCharacterPose(it) },
+                    onOpenCustomize = { currentScreen = TaspiyaScreen.CHARACTER_CUSTOMIZE },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.CHARACTER_CUSTOMIZE -> CharacterCustomizationScreen(
+                    settings = settings,
+                    onSelectPose = { jarvisCore.updateCharacterPose(it) },
+                    onSelectBackground = { jarvisCore.updateCharacterBackground(it) },
+                    onSelectAvatar = { jarvisCore.updateCharacterAvatar(it) },
+                    onAnimSpeedChange = { jarvisCore.updateCharacterAnimSpeed(it) },
+                    onScaleChange = { jarvisCore.updateCharacterScale(it) },
+                    onOpacityChange = { jarvisCore.updateCharacterOpacity(it) },
+                    onToggleIdle = { jarvisCore.setCharacterIdleAnim(it) },
+                    onToggleGreeting = { jarvisCore.setCharacterGreetingAnim(it) },
+                    onToggleVisible = { jarvisCore.setCharacterVisible(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.VOICE_STUDIO -> VoiceAssistantScreen(
+                    settings = settings,
+                    phase = phase,
+                    handsFreeActive = handsFreeActive,
+                    isSpeaking = isSpeaking,
+                    partialTranscript = partialTranscript,
+                    activeVoiceLabel = activeVoiceLabel,
+                    onToggleMic = { jarvisCore.toggleHandsFreeOrb() },
+                    onStopSpeech = { jarvisCore.interruptSpeech() },
+                    onTestVoice = { jarvisCore.testAssistantVoice() },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.CAMERA_VISION -> CameraVisionScreen(
+                    busy = visionBusy,
+                    resultText = visionResult,
+                    errorText = visionError,
+                    onAnalyzeBitmap = { bmp, prompt -> jarvisCore.analyzeVisionBitmap(bmp, prompt) },
+                    onPickPhoto = {
+                        pickingProfilePhoto = false
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.API_CONFIG -> ApiConfigScreen(
+                    settings = settings,
+                    testStatus = apiTestStatus,
+                    testError = apiTestError,
+                    onSaveElevenLabs = { key, voiceId -> jarvisCore.saveElevenLabsConfig(key, voiceId) },
+                    onSelectVoiceProvider = { jarvisCore.updateVoiceProvider(it) },
+                    onSaveGeminiModel = { jarvisCore.updateGeminiModelId(it) },
+                    onSaveCustomInstructions = { jarvisCore.updateCustomInstructions(it) },
+                    onTestElevenLabs = { jarvisCore.testElevenLabsConnection(it) },
+                    onTestGemini = { jarvisCore.testGeminiConnection() },
+                    onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
+                )
+
+                TaspiyaScreen.SETTINGS_HUB -> SettingsHubScreen(
+                    settings = settings,
+                    telemetry = telemetry,
+                    accessibilityConnected = accessibilityConnected,
+                    notificationConnected = notificationAccessConnected,
+                    onSelectAppearance = { jarvisCore.updateAppearanceMode(it) },
+                    onNavigate = { currentScreen = it },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.PRIVACY -> InfoPolicyScreen(
+                    title = "Privacy & Security",
+                    subtitle = "Transparent permissions & local credential storage",
+                    sections = listOf(
+                        "No Secret Recording" to "TASFIA AI never secretly records audio. Background listening runs only when you enable it and displays a persistent Android foreground notification.",
+                        "Zero Broad Storage Access" to "Photos, PDFs, ZIPs, and APKs are opened strictly through Android's official system pickers (Photo Picker & SAF).",
+                        "API Keys Stay Private" to "Optional ElevenLabs, Groq, and GitHub tokens are stored only on your device in DataStore and never hardcoded or shared.",
+                        "Protected System Screens" to "Accessibility helper never reads passwords, OTPs, banking PINs, or payment confirmation dialogs."
+                    ),
+                    onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
+                )
+
+                TaspiyaScreen.LICENSE -> InfoPolicyScreen(
+                    title = "License Management",
+                    subtitle = "Third-party libraries & SDK notices",
+                    sections = listOf(
+                        "AndroidX & Jetpack Compose" to "Licensed under the Apache License, Version 2.0.",
+                        "CameraX & Room & DataStore" to "Licensed under the Apache License, Version 2.0.",
+                        "Firebase AI Logic & App Check" to "Google Firebase SDK terms apply.",
+                        "Coil Image Loading & Coroutines" to "Licensed under the Apache License, Version 2.0."
+                    ),
+                    onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
+                )
+
+                TaspiyaScreen.ABOUT -> InfoPolicyScreen(
+                    title = "About & Diagnostics",
+                    subtitle = "TASFIA AI v6.0 • System Health",
+                    sections = listOf(
+                        "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, and Hindi.",
+                        "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
+                        "Services Status" to "Accessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
+                    ),
+                    onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
+                )
             }
         }
     }

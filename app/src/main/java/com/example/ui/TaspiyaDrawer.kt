@@ -65,6 +65,10 @@ import java.io.File
 enum class TaspiyaScreen {
     HOME,
     CHAT,
+    CHARACTER_SHOWCASE,
+    CHARACTER_CUSTOMIZE,
+    VOICE_STUDIO,
+    CAMERA_VISION,
     BUILDER,
     TERMUX,
     HISTORY,
@@ -72,6 +76,7 @@ enum class TaspiyaScreen {
     PROFILE,
     THEMES,
     AI_KEYS,
+    API_CONFIG,
     MESSAGES_CALLS,
     BATTERY,
     PERMISSIONS,
@@ -79,7 +84,11 @@ enum class TaspiyaScreen {
     REMINDERS,
     EXPENSES,
     GITHUB,
-    SETTINGS
+    SETTINGS,
+    SETTINGS_HUB,
+    PRIVACY,
+    LICENSE,
+    ABOUT
 }
 
 @Composable
@@ -122,7 +131,7 @@ fun TaspiyaDrawerContent(
                     val avatarModel: Any = if (photoFile != null && photoFile.exists()) {
                         Uri.fromFile(photoFile)
                     } else {
-                        R.drawable.taspiya_home_hero
+                        avatarDrawableRes(settings.characterAvatar)
                     }
                     AsyncImage(
                         model = avatarModel,
@@ -138,7 +147,7 @@ fun TaspiyaDrawerContent(
                         Text(
                             text = settings.dashboardTitle,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
                             text = "YOUR AI COMPANION",
@@ -152,9 +161,9 @@ fun TaspiyaDrawerContent(
                             border = BorderStroke(1.dp, primary.copy(alpha = 0.4f))
                         ) {
                             Text(
-                                text = "v5.0 • Pro Builder",
+                                text = "v6.0 • 8-Pose Studio",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -179,8 +188,17 @@ fun TaspiyaDrawerContent(
                     DrawerItem(Icons.Rounded.Home, Color(0xFF38BDF8), "Companion Home", currentScreen == TaspiyaScreen.HOME) {
                         onNavigate(TaspiyaScreen.HOME)
                     }
-                    DrawerItem(Icons.AutoMirrored.Rounded.Chat, Color(0xFF0EA5E9), "Chat", currentScreen == TaspiyaScreen.CHAT) {
+                    DrawerItem(Icons.AutoMirrored.Rounded.Chat, Color(0xFF0EA5E9), "AI Chat", currentScreen == TaspiyaScreen.CHAT) {
                         onNavigate(TaspiyaScreen.CHAT)
+                    }
+                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFFA855F7), "Voice Studio", currentScreen == TaspiyaScreen.VOICE_STUDIO) {
+                        onNavigate(TaspiyaScreen.VOICE_STUDIO)
+                    }
+                    DrawerItem(Icons.Rounded.Person, Color(0xFFF472B6), "Character Studio (8 Poses)", currentScreen == TaspiyaScreen.CHARACTER_CUSTOMIZE) {
+                        onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE)
+                    }
+                    DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), "Camera Vision (Live AI)", currentScreen == TaspiyaScreen.CAMERA_VISION) {
+                        onNavigate(TaspiyaScreen.CAMERA_VISION)
                     }
                     DrawerItem(Icons.Rounded.Code, Color(0xFF10B981), "Code & Project Builder", currentScreen == TaspiyaScreen.BUILDER) {
                         onNavigate(TaspiyaScreen.BUILDER)
@@ -191,10 +209,7 @@ fun TaspiyaDrawerContent(
                     DrawerItem(Icons.Rounded.Code, Color(0xFF38BDF8), "GitHub Connect & Push", currentScreen == TaspiyaScreen.GITHUB) {
                         onNavigate(TaspiyaScreen.GITHUB)
                     }
-                    DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), "Camera Vision", false) {
-                        onOpenCamera()
-                    }
-                    DrawerItem(Icons.Rounded.NotificationsActive, Color(0xFFF59E0B), "Reminders", currentScreen == TaspiyaScreen.REMINDERS) {
+                    DrawerItem(Icons.Rounded.NotificationsActive, Color(0xFFF59E0B), "Reminders & Tasks", currentScreen == TaspiyaScreen.REMINDERS) {
                         onNavigate(TaspiyaScreen.REMINDERS)
                     }
                     DrawerItem(Icons.Rounded.AccountBalanceWallet, Color(0xFFEC4899), "Mess Expenses", currentScreen == TaspiyaScreen.EXPENSES) {
@@ -203,25 +218,25 @@ fun TaspiyaDrawerContent(
                 }
 
                 DrawerSection("AI & VOICE") {
-                    DrawerItem(Icons.Rounded.AutoAwesome, Color(0xFFA855F7), "AI Model & Keys", currentScreen == TaspiyaScreen.AI_KEYS) {
-                        onNavigate(TaspiyaScreen.AI_KEYS)
+                    DrawerItem(Icons.Rounded.AutoAwesome, Color(0xFFA855F7), "API & ElevenLabs Config", currentScreen == TaspiyaScreen.API_CONFIG) {
+                        onNavigate(TaspiyaScreen.API_CONFIG)
                     }
-                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFF6366F1), "Voice Engine", currentScreen == TaspiyaScreen.SETTINGS) {
+                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFF6366F1), "Voice & Language", currentScreen == TaspiyaScreen.SETTINGS) {
                         onNavigate(TaspiyaScreen.SETTINGS)
                     }
-                    DrawerItem(Icons.Rounded.Language, Color(0xFF38BDF8), "Language", false) {
-                        onNavigate(TaspiyaScreen.SETTINGS)
-                    }
-                    DrawerItem(Icons.Rounded.Key, Color(0xFFF97316), "Backup API Keys", false) {
+                    DrawerItem(Icons.Rounded.Key, Color(0xFFF97316), "Legacy Provider Keys", currentScreen == TaspiyaScreen.AI_KEYS) {
                         onNavigate(TaspiyaScreen.AI_KEYS)
                     }
                 }
 
                 DrawerSection("APPEARANCE & SETTINGS") {
+                    DrawerItem(Icons.Rounded.Settings, Color(0xFF38BDF8), "All Settings (21 Sections)", currentScreen == TaspiyaScreen.SETTINGS_HUB) {
+                        onNavigate(TaspiyaScreen.SETTINGS_HUB)
+                    }
                     DrawerItem(Icons.Rounded.Palette, Color(0xFFF472B6), "Themes", currentScreen == TaspiyaScreen.THEMES) {
                         onNavigate(TaspiyaScreen.THEMES)
                     }
-                    DrawerItem(Icons.Rounded.Settings, Color(0xFF64748B), "Device Controls", currentScreen == TaspiyaScreen.TOOLS) {
+                    DrawerItem(Icons.Rounded.Settings, Color(0xFF64748B), "Phone Controls", currentScreen == TaspiyaScreen.TOOLS) {
                         onNavigate(TaspiyaScreen.TOOLS)
                     }
                     DrawerItem(Icons.Rounded.BatteryChargingFull, Color(0xFF22C55E), "Battery & Charger", currentScreen == TaspiyaScreen.BATTERY) {

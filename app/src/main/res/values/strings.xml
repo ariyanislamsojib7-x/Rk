@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">Taspiya Ai</string>
-    <string name="accessibility_service_label">Taspiya Ai Screen &amp; Control Assistant</string>
-    <string name="accessibility_service_description">Optional user-authorized screen reading and navigation helper for Taspiya Ai. Reads visible text and taps authorized controls only when you ask. Never bypasses passwords, OTPs, CAPTCHAs, or payments.</string>
-    <string name="notification_listener_label">Taspiya Ai Notification Reader</string>
-    <string name="fgs_channel_name">Taspiya Ai Active Listening</string>
-    <string name="fgs_channel_description">Persistent indicator shown whenever Taspiya Ai background hands-free or wake-word listening is active.</string>
+    <string name="app_name">TASFIA AI</string>
+    <string name="accessibility_service_label">TASFIA AI Screen &amp; Control Assistant</string>
+    <string name="accessibility_service_description">Optional user-authorized screen reading and navigation helper for TASFIA AI. Reads visible text and taps authorized controls only when you ask. Never bypasses passwords, OTPs, CAPTCHAs, or payments.</string>
+    <string name="notification_listener_label">TASFIA AI Notification Reader</string>
+    <string name="fgs_channel_name">TASFIA AI Active Listening</string>
+    <string name="fgs_channel_description">Persistent indicator shown whenever TASFIA AI wake-word or hands-free listening is active. Never records secretly.</string>
     <string name="fgs_notification_title">%1$s is listening</string>
-    <string name="fgs_notification_text">%1$s • Tap to open or stop</string>
+    <string name="fgs_notification_text">%1$s • Say \"Hey Tasfia\" or \"Sleep Tasfia\" • Tap to open</string>
     <string name="fgs_action_stop">Stop Listening</string>
-    <string name="nav_core">Core</string>
+    <string name="nav_core">Chat</string>
     <string name="nav_history">History</string>
     <string name="nav_tools">Controls</string>
     <string name="nav_settings">Settings</string>
@@ -17,7 +17,7 @@
     <string name="action_send">Send command</string>
     <string name="action_screen">Inspect screen</string>
     <string name="action_attach">Attach photo or PDF</string>
-    <string name="input_placeholder">Ask in বাংলা or English…</string>
+    <string name="input_placeholder">Ask Tasfia in বাংলা, English, or हिन्दी…</string>
     <string name="confirm_action_title">Confirm Action</string>
     <string name="confirm_action_approve">Approve</string>
     <string name="confirm_action_cancel">Cancel</string>

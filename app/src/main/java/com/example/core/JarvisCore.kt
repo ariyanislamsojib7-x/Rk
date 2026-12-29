@@ -57,6 +57,11 @@ import com.example.tools.ToolRegistry
 import com.example.tools.WhatsAppController
 import com.example.tools.YouTubeController
 import com.example.ui.theme.containsBengali
+import com.example.data.CharacterAvatar
+import com.example.data.CharacterBackground
+import com.example.data.VoiceProviderMode
+import com.example.ui.theme.AppAppearanceMode
+import com.example.voice.ElevenLabsTtsPlayer
 import com.example.voice.GeminiTtsPlayer
 import com.example.voice.TextToSpeechManager
 import com.example.voice.VoiceRecognitionService
@@ -115,6 +120,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val ttsManager = TextToSpeechManager(appContext)
     private var batteryReceiver: BatteryAnnouncerReceiver? = null
     private val geminiTtsPlayer = GeminiTtsPlayer()
+    private val elevenLabsPlayer = ElevenLabsTtsPlayer(appContext)
     private var ttsJob: Job? = null
     private var listenRetryJob: Job? = null
     private val _geminiSpeaking = MutableStateFlow(false)
@@ -222,6 +228,21 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     private val _githubError = MutableStateFlow<String?>(null)
     val githubError: StateFlow<String?> = _githubError.asStateFlow()
+
+    private val _visionBusy = MutableStateFlow(false)
+    val visionBusy: StateFlow<Boolean> = _visionBusy.asStateFlow()
+
+    private val _visionResult = MutableStateFlow("")
+    val visionResult: StateFlow<String> = _visionResult.asStateFlow()
+
+    private val _visionError = MutableStateFlow<String?>(null)
+    val visionError: StateFlow<String?> = _visionError.asStateFlow()
+
+    private val _apiTestStatus = MutableStateFlow("")
+    val apiTestStatus: StateFlow<String> = _apiTestStatus.asStateFlow()
+
+    private val _apiTestError = MutableStateFlow<String?>(null)
+    val apiTestError: StateFlow<String?> = _apiTestError.asStateFlow()
 
     val accessibilityConnected: StateFlow<Boolean> = accessibilityController.isConnected
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
@@ -687,6 +708,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         lastWakeText = cleaned
         lastWakeTimeMs = now
 
+        val sleepPhrase = settings.value.sleepWord.trim().lowercase()
+        if (cleaned.lowercase().contains(sleepPhrase) || cleaned.lowercase().contains("sleep tasfia")) {
+            stopHandsFreeSession()
+            _systemEvents.tryEmit(SystemEvent.ShowToast("${settings.value.assistantName} is now sleeping."))
+            return
+        }
+
         val remaining = stripWakePhrase(cleaned)
         if (_handsFreeActive.value && !appInForeground) {
             val command = remaining.ifBlank { cleaned }
@@ -733,6 +761,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private fun stopAllSpeech() {
         ttsJob?.cancel()
         ttsJob = null
+        elevenLabsPlayer.stop()
         geminiTtsPlayer.stop()
         _geminiSpeaking.value = false
         ttsManager.stop()
@@ -846,6 +875,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val localeTag = when (settings.value.languageMode) {
             LanguageMode.BENGALI -> "bn-BD"
             LanguageMode.ENGLISH -> "en-US"
+            LanguageMode.HINDI -> "hi-IN"
             LanguageMode.AUTO -> "bn-BD"
         }
         _phase.value = AssistantPhase.LISTENING
@@ -1498,41 +1528,81 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val useElevenLabs = s.voiceProvider == VoiceProviderMode.ELEVENLABS && s.elevenLabsApiKey.isNotBlank()
         val geminiVoice = s.voiceStyle.geminiVoiceName
-        if (geminiVoice.isNotBlank()) {
-            val langCode = if (preferBengali) "bn-BD" else "en-US"
-            _geminiSpeaking.value = true
-            ttsJob = viewModelScope.launch {
-                val played = geminiTtsPlayer.synthesizeAndPlay(
-                    text = text,
-                    voiceName = geminiVoice,
-                    languageCode = langCode,
-                    onStart = { _geminiSpeaking.value = true },
-                    onComplete = { onDone() }
-                )
-                if (!played) {
-                    _geminiSpeaking.value = false
-                    ttsManager.speak(
+
+        when {
+            useElevenLabs -> {
+                _geminiSpeaking.value = true
+                ttsJob = viewModelScope.launch {
+                    val played = elevenLabsPlayer.synthesizeAndPlay(
                         text = text,
-                        rate = s.ttsRate,
-                        pitch = s.ttsPitch,
-                        preferBengali = preferBengali,
-                        preferFemale = s.voiceStyle.preferFemale,
-                        preferredVoiceName = s.preferredVoiceName,
-                        onDone = onDone
+                        apiKey = s.elevenLabsApiKey,
+                        voiceId = s.elevenLabsVoiceId,
+                        onStart = { _geminiSpeaking.value = true },
+                        onComplete = { onDone() }
                     )
+                    if (!played) {
+                        val gPlayed = if (geminiVoice.isNotBlank()) {
+                            geminiTtsPlayer.synthesizeAndPlay(
+                                text = text,
+                                voiceName = geminiVoice,
+                                languageCode = if (preferBengali) "bn-BD" else "en-US",
+                                onStart = { _geminiSpeaking.value = true },
+                                onComplete = { onDone() }
+                            )
+                        } else false
+                        if (!gPlayed) {
+                            _geminiSpeaking.value = false
+                            ttsManager.speak(
+                                text = text,
+                                rate = s.ttsRate,
+                                pitch = s.ttsPitch,
+                                preferBengali = preferBengali,
+                                preferFemale = s.voiceStyle.preferFemale,
+                                preferredVoiceName = s.preferredVoiceName,
+                                onDone = onDone
+                            )
+                        }
+                    }
                 }
             }
-        } else {
-            ttsManager.speak(
-                text = text,
-                rate = s.ttsRate,
-                pitch = s.ttsPitch,
-                preferBengali = preferBengali,
-                preferFemale = s.voiceStyle.preferFemale,
-                preferredVoiceName = s.preferredVoiceName,
-                onDone = onDone
-            )
+            s.voiceProvider != VoiceProviderMode.DEVICE_TTS && geminiVoice.isNotBlank() -> {
+                val langCode = if (preferBengali) "bn-BD" else "en-US"
+                _geminiSpeaking.value = true
+                ttsJob = viewModelScope.launch {
+                    val played = geminiTtsPlayer.synthesizeAndPlay(
+                        text = text,
+                        voiceName = geminiVoice,
+                        languageCode = langCode,
+                        onStart = { _geminiSpeaking.value = true },
+                        onComplete = { onDone() }
+                    )
+                    if (!played) {
+                        _geminiSpeaking.value = false
+                        ttsManager.speak(
+                            text = text,
+                            rate = s.ttsRate,
+                            pitch = s.ttsPitch,
+                            preferBengali = preferBengali,
+                            preferFemale = s.voiceStyle.preferFemale,
+                            preferredVoiceName = s.preferredVoiceName,
+                            onDone = onDone
+                        )
+                    }
+                }
+            }
+            else -> {
+                ttsManager.speak(
+                    text = text,
+                    rate = s.ttsRate,
+                    pitch = s.ttsPitch,
+                    preferBengali = preferBengali,
+                    preferFemale = s.voiceStyle.preferFemale,
+                    preferredVoiceName = s.preferredVoiceName,
+                    onDone = onDone
+                )
+            }
         }
     }
 
@@ -1605,6 +1675,89 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateTtsRate(rate: Float) = viewModelScope.launch { settingsManager.updateTtsRate(rate) }
     fun updateTtsPitch(pitch: Float) = viewModelScope.launch { settingsManager.updateTtsPitch(pitch) }
     fun setInstantVoiceMode(enabled: Boolean) = viewModelScope.launch { settingsManager.setInstantVoiceMode(enabled) }
+    fun updateSleepWord(word: String) = viewModelScope.launch { settingsManager.updateSleepWord(word) }
+    fun updateVoiceProvider(mode: VoiceProviderMode) = viewModelScope.launch { settingsManager.updateVoiceProvider(mode) }
+    fun updateAppearanceMode(mode: AppAppearanceMode) = viewModelScope.launch { settingsManager.updateAppearanceMode(mode) }
+    fun updateCharacterPose(index: Int) = viewModelScope.launch { settingsManager.updateCharacterPose(index) }
+    fun updateCharacterBackground(bg: CharacterBackground) = viewModelScope.launch { settingsManager.updateCharacterBackground(bg) }
+    fun updateCharacterAvatar(avatar: CharacterAvatar) = viewModelScope.launch { settingsManager.updateCharacterAvatar(avatar) }
+    fun updateCharacterAnimSpeed(speed: Float) = viewModelScope.launch { settingsManager.updateCharacterAnimSpeed(speed) }
+    fun updateCharacterScale(scale: Float) = viewModelScope.launch { settingsManager.updateCharacterScale(scale) }
+    fun updateCharacterOpacity(alpha: Float) = viewModelScope.launch { settingsManager.updateCharacterOpacity(alpha) }
+    fun setCharacterIdleAnim(enabled: Boolean) = viewModelScope.launch { settingsManager.setCharacterIdleAnim(enabled) }
+    fun setCharacterGreetingAnim(enabled: Boolean) = viewModelScope.launch { settingsManager.setCharacterGreetingAnim(enabled) }
+    fun setCharacterVisible(enabled: Boolean) = viewModelScope.launch { settingsManager.setCharacterVisible(enabled) }
+    fun saveElevenLabsConfig(apiKey: String, voiceId: String) = viewModelScope.launch {
+        settingsManager.updateElevenLabsApiKey(apiKey)
+        settingsManager.updateElevenLabsVoiceId(voiceId)
+        _apiTestStatus.value = "ElevenLabs settings saved privately on device."
+        _apiTestError.value = null
+    }
+    fun updateGeminiModelId(modelId: String) = viewModelScope.launch {
+        settingsManager.updateGeminiModelId(modelId)
+        _apiTestStatus.value = "Preferred Gemini model updated to ${modelId.trim()}."
+    }
+    fun updateCustomInstructions(text: String) = viewModelScope.launch {
+        settingsManager.updateCustomInstructions(text)
+        _apiTestStatus.value = "Custom AI instructions saved."
+    }
+    fun completeOnboarding() = viewModelScope.launch { settingsManager.setOnboardingCompleted(true) }
+
+    fun testElevenLabsConnection(apiKey: String) {
+        viewModelScope.launch {
+            _apiTestStatus.value = "Testing ElevenLabs connection…"
+            _apiTestError.value = null
+            elevenLabsPlayer.testConnection(apiKey).fold(
+                onSuccess = { _apiTestStatus.value = it },
+                onFailure = {
+                    _apiTestStatus.value = ""
+                    _apiTestError.value = it.localizedMessage ?: "ElevenLabs connection failed."
+                }
+            )
+        }
+    }
+
+    fun testGeminiConnection() {
+        viewModelScope.launch {
+            _apiTestStatus.value = "Testing Firebase Gemini AI…"
+            _apiTestError.value = null
+            runCatching {
+                geminiService.analyzeScreenOrImage("Reply in one short sentence saying TASFIA AI Gemini is connected.", null, null)
+            }.fold(
+                onSuccess = { _apiTestStatus.value = it },
+                onFailure = {
+                    _apiTestStatus.value = ""
+                    _apiTestError.value = it.localizedMessage ?: "Gemini connection failed."
+                }
+            )
+        }
+    }
+
+    fun analyzeVisionBitmap(bitmap: Bitmap, prompt: String) {
+        if (_visionBusy.value) return
+        viewModelScope.launch {
+            _visionBusy.value = true
+            _visionError.value = null
+            _visionResult.value = ""
+            runCatching {
+                geminiService.analyzeScreenOrImage(
+                    prompt = prompt,
+                    screenTextSummary = null,
+                    image = bitmap,
+                    onPartial = { partial -> _visionResult.value = partial }
+                )
+            }.fold(
+                onSuccess = { finalText ->
+                    _visionResult.value = finalText
+                    speakIfEnabled(finalText, if (containsBengali(finalText)) "bn" else "en", false)
+                },
+                onFailure = { err ->
+                    _visionError.value = err.localizedMessage ?: "Vision analysis failed."
+                }
+            )
+            _visionBusy.value = false
+        }
+    }
 
     private fun tryExecuteInstantLocalCommand(rawText: String): Boolean {
         val q = rawText.trim().lowercase()
