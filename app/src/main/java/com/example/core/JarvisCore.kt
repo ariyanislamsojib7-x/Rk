@@ -84,6 +84,7 @@ sealed interface SystemEvent {
     data class RequestRuntimePermission(val permission: String) : SystemEvent
     data object LaunchPhotoPicker : SystemEvent
     data class LaunchDocumentPicker(val mimeType: String) : SystemEvent
+    data object LaunchApkPicker : SystemEvent
     data class ShowToast(val message: String) : SystemEvent
 }
 
@@ -150,6 +151,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 toolName = "pick_photo",
                 status = ExecutionStatus.OPENED,
                 message = "Opened the zero-permission Android Photo Picker."
+            )
+        },
+        onRequestApkPicker = {
+            _systemEvents.tryEmit(SystemEvent.LaunchApkPicker)
+            ToolExecutionResult(
+                toolName = "install_apk",
+                status = ExecutionStatus.OPENED,
+                message = "Pick an APK file to launch Android Package Installer."
             )
         }
     )
@@ -456,6 +465,16 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     fun readProjectFile(project: SavedProject, relativePath: String): String =
         projectBuilder.readFile(project, relativePath)
+
+    fun installApkFromUri(uri: Uri, displayName: String) {
+        val result = deviceController.installApkFromUri(uri, displayName)
+        _lastToolTrace.value = listOf(result)
+        _systemEvents.tryEmit(SystemEvent.ShowToast(result.message))
+    }
+
+    fun requestApkInstallPicker() {
+        _systemEvents.tryEmit(SystemEvent.LaunchApkPicker)
+    }
 
     fun isTermuxInstalled(): Boolean = termuxBridge.isTermuxInstalled()
 
@@ -1640,6 +1659,35 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 accessibilityController.swipe("down") to (if (isBn) "আগের ভিডিওতে গেছি।" else "Swiped down.")
             q in listOf("press enter", "press send", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "সার্চ করো") ->
                 accessibilityController.pressEnterOrSend() to (if (isBn) "সেন্ড করেছি।" else "Pressed send.")
+            q.contains("install apk") || q.contains("apk install") || q.contains("ইন্সটল করো") || q.contains("ইনস্টল করো") || q.contains("apk ইন্সটল") || q.contains("apk ইনস্টল") -> {
+                _systemEvents.tryEmit(SystemEvent.LaunchApkPicker)
+                val reply = if (isBn) "APK ফাইলটি সিলেক্ট করুন, আমি এখনই ইন্সটলার খুলে দিচ্ছি।" else "Select the APK file to open Android Installer."
+                ToolExecutionResult("install_apk", ExecutionStatus.OPENED, reply) to reply
+            }
+            q.contains("night mode") || q.contains("sleep mode") || q.contains("রাতের মোড") || q.contains("স্লিপ মোড") ->
+                deviceController.runSmartRoutine("night") to (if (isBn) "রাতের মোড চালু করেছি—ভাইব্রেট, কম আলো ও টর্চ বন্ধ।" else "Night mode activated.")
+            q.contains("meeting mode") || q.contains("focus mode") || q.contains("মিটিং মোড") || q.contains("ফোকাস মোড") ->
+                deviceController.runSmartRoutine("meeting") to (if (isBn) "মিটিং মোড চালু করেছি—ফোন ভাইব্রেট ও সাউন্ড মিউট।" else "Meeting mode activated.")
+            q.contains("outdoor mode") || q.contains("বাইরে যাচ্ছি") || q.contains("আউটডোর মোড") ->
+                deviceController.runSmartRoutine("outdoor") to (if (isBn) "আউটডোর মোড চালু করেছি—ফুল আলো ও সাউন্ড বাড়ানো হয়েছে।" else "Outdoor mode activated.")
+            q in listOf("play music", "resume music", "গান চালাও", "গান প্লে করো") ->
+                deviceController.controlMedia("play") to (if (isBn) "গান চালু করছি।" else "Playing media.")
+            q in listOf("pause music", "stop music", "গান থামাও", "গান বন্ধ করো") ->
+                deviceController.controlMedia("pause") to (if (isBn) "গান থামিয়েছি।" else "Paused media.")
+            q in listOf("next song", "next track", "পরের গান") ->
+                deviceController.controlMedia("next") to (if (isBn) "পরের গানে যাচ্ছি।" else "Next track.")
+            q in listOf("previous song", "prev song", "আগের গান") ->
+                deviceController.controlMedia("previous") to (if (isBn) "আগের গানে যাচ্ছি।" else "Previous track.")
+            q.contains("wifi settings") || q.contains("ওয়াইফাই সেটিংস") || q.contains("ওয়াইফাই সেটিংস") ->
+                deviceController.openSettingsScreen("wifi") to (if (isBn) "ওয়াইফাই সেটিংস খুলছি।" else "Opening Wi-Fi settings.")
+            q.contains("bluetooth settings") || q.contains("ব্লুটুথ সেটিংস") ->
+                deviceController.openSettingsScreen("bluetooth") to (if (isBn) "ব্লুটুথ সেটিংস খুলছি।" else "Opening Bluetooth settings.")
+            q.contains("hotspot") || q.contains("হটস্পট") ->
+                deviceController.openSettingsScreen("hotspot") to (if (isBn) "হটস্পট সেটিংস খুলছি।" else "Opening Hotspot settings.")
+            q.contains("battery saver") || q.contains("পাওয়ার সেভার") || q.contains("পাওয়ার সেভার") ->
+                deviceController.openSettingsScreen("battery_saver") to (if (isBn) "ব্যাটারি সেভার সেটিংস খুলছি।" else "Opening Battery Saver.")
+            q.contains("downloads") || q.contains("ডাউনলোড ফোল্ডার") || q.contains("ডাউনলোড") ->
+                deviceController.openSettingsScreen("downloads") to (if (isBn) "ডাউনলোড ফোল্ডার খুলছি।" else "Opening Downloads.")
             q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে") || q.contains("সময় কত") || q in listOf("time", "what time is it") -> {
                 val nowStr = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date())
                 val reply = if (isBn) "এখন সময় $nowStr।" else "It is $nowStr."

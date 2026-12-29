@@ -62,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
@@ -164,51 +165,27 @@ fun CompanionHomeScreen(
             .fillMaxSize()
             .background(deepNavy)
     ) {
-        // TRUE full-bleed hero image — NO top/bottom clipping so hair, moon, desk & white sneakers shine brightly!
+        // Layer 1: Softly blurred edge-to-edge ambient room backdrop (fills behind status & nav bars seamlessly with NO dark black bars!)
         Image(
             painter = painterResource(id = R.drawable.taspiya_home_hero),
-            contentDescription = "${settings.assistantName} AI Companion",
+            contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(22.dp)
         )
 
-        // Subtle glowing lavender/white floating sparkles
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val seeds = listOf(
-                Triple(0.06f, 0.70f, 8f),
-                Triple(0.14f, 0.44f, 5f),
-                Triple(0.28f, 0.62f, 4f),
-                Triple(0.84f, 0.56f, 6f),
-                Triple(0.92f, 0.34f, 5f),
-                Triple(0.36f, 0.52f, 4f),
-                Triple(0.90f, 0.66f, 6f)
-            )
-            seeds.forEachIndexed { idx, (fx, fy, r) ->
-                val drift = sin(sparklePhase + idx * 1.1f) * 9f
-                val alpha = 0.25f + 0.30f * ((sin(sparklePhase * 1.3f + idx * 0.9f) + 1f) * 0.5f)
-                drawCircle(
-                    color = if (idx % 2 == 0) Color(0xFFE9D5FF).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
-                    radius = r * density * 0.42f,
-                    center = Offset(w * fx, h * fy + drift)
-                )
-            }
-        }
-
-        // VERY light, balanced top & bottom scrims — fixes the heavy dark bars above head and below feet!
+        // Subtle atmospheric veil over the blurred outer room backdrop only
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0xFF070C1F).copy(alpha = 0.44f),
-                        0.12f to Color(0xFF070C1F).copy(alpha = 0.14f),
-                        0.20f to Color.Transparent,
-                        0.76f to Color.Transparent,
-                        0.88f to Color(0xFF070C1F).copy(alpha = 0.38f),
-                        1.0f to Color(0xFF060A19).copy(alpha = 0.64f)
+                        0.0f to Color(0xFF0A1026).copy(alpha = 0.42f),
+                        0.16f to Color(0xFF141236).copy(alpha = 0.16f),
+                        0.82f to Color(0xFF121030).copy(alpha = 0.18f),
+                        1.0f to Color(0xFF080D22).copy(alpha = 0.48f)
                     )
                 )
         )
@@ -217,12 +194,12 @@ fun CompanionHomeScreen(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(155.dp)
+                .height(148.dp)
                 .align(Alignment.BottomCenter)
         ) {
             val arcPath = Path().apply {
-                moveTo(0f, size.height * 0.62f)
-                quadraticTo(size.width * 0.5f, size.height * 0.08f, size.width, size.height * 0.62f)
+                moveTo(0f, size.height * 0.56f)
+                quadraticTo(size.width * 0.5f, size.height * 0.06f, size.width, size.height * 0.56f)
             }
             drawPath(
                 path = arcPath,
@@ -230,7 +207,7 @@ fun CompanionHomeScreen(
                     listOf(
                         Color.Transparent,
                         activeAccent.copy(alpha = 0.48f),
-                        activeAccent.copy(alpha = 0.68f),
+                        activeAccent.copy(alpha = 0.72f),
                         activeAccent.copy(alpha = 0.48f),
                         Color.Transparent
                     )
@@ -239,19 +216,18 @@ fun CompanionHomeScreen(
             )
         }
 
-        // Foreground UI layout
+        // Foreground UI layout: Header -> Full uncropped Anime Character (head to white sneakers!) -> Glowing 3-orb Dock
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top Header: [☰] — [Blue Waveform + Taspiya Ai / Your Voice, My World] — [⇄]
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -351,127 +327,206 @@ fun CompanionHomeScreen(
                 )
             }
 
-            // Bottom area: optional live partial speech + sleek translucent Weather/World-Clock card + glowing 3-orb dock
-            Column(
+            // Middle Slot: Sharp uncropped hero image (head directly below subtitle, white sneakers cleanly above mic!)
+            Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (partialTranscript.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF080E22).copy(alpha = 0.78f),
-                        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = partialTranscript,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                Image(
+                    painter = painterResource(id = R.drawable.taspiya_home_hero),
+                    contentDescription = "${settings.assistantName} AI Companion",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Soft glowing lavender/white floating sparkles
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val seeds = listOf(
+                        Triple(0.06f, 0.70f, 8f),
+                        Triple(0.14f, 0.44f, 5f),
+                        Triple(0.28f, 0.62f, 4f),
+                        Triple(0.84f, 0.56f, 6f),
+                        Triple(0.92f, 0.34f, 5f),
+                        Triple(0.36f, 0.52f, 4f),
+                        Triple(0.90f, 0.66f, 6f)
+                    )
+                    seeds.forEachIndexed { idx, (fx, fy, r) ->
+                        val drift = sin(sparklePhase + idx * 1.1f) * 8f
+                        val alpha = 0.25f + 0.30f * ((sin(sparklePhase * 1.3f + idx * 0.9f) + 1f) * 0.5f)
+                        drawCircle(
+                            color = if (idx % 2 == 0) Color(0xFFE9D5FF).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
+                            radius = r * density * 0.42f,
+                            center = Offset(w * fx, h * fy + drift)
                         )
                     }
                 }
 
-                // Translucent Weather & EXACT Country Local Time Bar
-                Surface(
+                // Light feather shadow right above her head (directly under "Your Voice, My World")
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 66.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .clickable { showCityDialog = true }
-                        .testTag("home_weather_clock_card"),
-                    shape = RoundedCornerShape(26.dp),
-                    color = Color(0xFF141730).copy(alpha = 0.56f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1.35f)
-                        ) {
-                            Icon(
-                                imageVector = if ((liveWeather?.condition ?: "").contains("Clear", true))
-                                    Icons.Rounded.WbSunny else Icons.Rounded.Cloud,
-                                contentDescription = null,
-                                tint = if ((liveWeather?.condition ?: "").contains("Clear", true)) Color(0xFFFDE047) else Color.White,
-                                modifier = Modifier.size(28.dp)
+                        .height(32.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF0A1026).copy(alpha = 0.34f),
+                                0.55f to Color(0xFF0A1026).copy(alpha = 0.12f),
+                                1.0f to Color.Transparent
                             )
-                            Column {
-                                Text(
-                                    text = if (liveWeather != null) {
-                                        "${liveWeather.tempCelsius}°C • ${liveWeather.city}"
-                                    } else {
-                                        settings.weatherCity
-                                    },
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        shadow = crispShadow
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (liveWeather != null) {
-                                        "${liveWeather.condition} • ${liveWeather.country}"
-                                    } else {
-                                        "Tap to search country"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.copy(shadow = crispShadow),
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp)
-                                .width(1.dp)
-                                .height(34.dp)
-                                .background(Color.White.copy(alpha = 0.24f))
                         )
+                )
 
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            modifier = Modifier.weight(0.95f)
+                // Light feather shadow right below her white shoes (above mic/camera/chat icons)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.45f to Color(0xFF080D22).copy(alpha = 0.12f),
+                                1.0f to Color(0xFF080D22).copy(alpha = 0.36f)
+                            )
+                        )
+                )
+
+                // Optional live speech subtitle + slim translucent Weather/World-Clock pill floating just above the sneakers
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 58.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (partialTranscript.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF080E22).copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.6f))
                         ) {
                             Text(
+                                text = partialTranscript,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    // Translucent Weather & EXACT Country Local Time Bar (positioned cleanly above white shoes!)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { showCityDialog = true }
+                            .testTag("home_weather_clock_card"),
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF141730).copy(alpha = 0.46f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1.35f)
+                            ) {
+                                Icon(
+                                    imageVector = if ((liveWeather?.condition ?: "").contains("Clear", true))
+                                        Icons.Rounded.WbSunny else Icons.Rounded.Cloud,
+                                    contentDescription = null,
+                                    tint = if ((liveWeather?.condition ?: "").contains("Clear", true)) Color(0xFFFDE047) else Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (liveWeather != null) {
+                                            "${liveWeather.tempCelsius}°C • ${liveWeather.city}"
+                                        } else {
+                                            settings.weatherCity
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            shadow = crispShadow
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (liveWeather != null) {
+                                            "${liveWeather.condition} • ${liveWeather.country}"
+                                        } else {
+                                            "Tap to search country"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(shadow = crispShadow),
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .width(1.dp)
+                                    .height(28.dp)
+                                    .background(Color.White.copy(alpha = 0.24f))
+                            )
+
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.weight(0.95f)
+                            ) {
+                                Text(
                                 text = timeStr,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 21.sp,
+                                    fontSize = 20.sp,
                                     shadow = crispShadow
                                 ),
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1
                             )
                             Text(
                                 text = "$dateStr • $tzShort",
                                 style = MaterialTheme.typography.labelSmall.copy(shadow = crispShadow),
                                 color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1
                             )
                         }
                     }
                 }
+                }
+            }
 
+            // Bottom Dock Area: sits cleanly right below her white sneakers with soft shadow behind it
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 // Bottom 3-Button Glowing Dock: [Camera] — [Big Glowing Mic] — [Chat]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 34.dp),
+                        .padding(horizontal = 32.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {

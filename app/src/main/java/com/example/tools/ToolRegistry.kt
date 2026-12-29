@@ -17,7 +17,8 @@ class ToolRegistry(
     private val noteDao: NoteDao,
     private val onRequestScreenInspect: suspend (String) -> ToolExecutionResult,
     private val onRequestFilePicker: (String) -> ToolExecutionResult,
-    private val onRequestPhotoPicker: () -> ToolExecutionResult
+    private val onRequestPhotoPicker: () -> ToolExecutionResult,
+    private val onRequestApkPicker: () -> ToolExecutionResult
 ) {
     private val tools = linkedMapOf<String, JarvisTool>()
 
@@ -568,6 +569,23 @@ class ToolRegistry(
                 description = "Lock the phone screen immediately via AccessibilityService.",
                 category = ToolCategory.ACCESSIBILITY,
                 execute = { accessibilityController.systemNav("lock_screen") }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "install_apk",
+                description = "Open the APK file picker and hand the chosen APK to Android's official Package Installer so the user can confirm installation.",
+                category = ToolCategory.APPS,
+                execute = { onRequestApkPicker() }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "smart_routine",
+                description = "Apply a multi-step phone routine immediately: night (vibrate, low brightness, torch off, vol 15%), meeting (vibrate, mute, brightness 35%), or outdoor (normal, vol 85%, max brightness).",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(ToolParameter("preset", "night, meeting, or outdoor", true)),
+                execute = { params -> deviceController.runSmartRoutine(params["preset"].orEmpty()) }
             )
         )
     }

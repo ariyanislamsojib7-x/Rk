@@ -33,6 +33,14 @@ data class GitHubWorkflowRun(
     val createdAt: String
 )
 
+data class GitHubDeviceCode(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUri: String,
+    val intervalSeconds: Int,
+    val expiresInSeconds: Int
+)
+
 /**
  * Direct HTTPS client for GitHub REST API v2022-11-28.
  * Tokens are supplied by the user and persisted only in local DataStore (never hardcoded).

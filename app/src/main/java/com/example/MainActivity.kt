@@ -141,6 +141,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     var currentScreen by rememberSaveable { mutableStateOf(TaspiyaScreen.HOME) }
     var pickingProfilePhoto by rememberSaveable { mutableStateOf(false) }
     var pickingZipForApk by rememberSaveable { mutableStateOf(false) }
+    var pickingApkToInstall by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = drawerState.isOpen || currentScreen != TaspiyaScreen.HOME) {
         if (drawerState.isOpen) {
@@ -246,27 +247,35 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         val forZipBuild = pickingZipForApk
+        val forApkInstall = pickingApkToInstall
         pickingZipForApk = false
+        pickingApkToInstall = false
         if (uri != null) {
-            val name = resolveDisplayName(context, uri) ?: if (forZipBuild) "project.zip" else "Selected Document"
-            if (forZipBuild) {
-                jarvisCore.importZipProject(uri, name)
-            } else {
-                jarvisCore.setAttachedMedia(
-                    AttachedMedia(
-                        label = name,
-                        mimeType = context.contentResolver.getType(uri) ?: "application/pdf",
-                        uriString = uri.toString()
+            val name = resolveDisplayName(context, uri) ?: when {
+                forApkInstall -> "app.apk"
+                forZipBuild -> "project.zip"
+                else -> "Selected Document"
+            }
+            when {
+                forApkInstall -> jarvisCore.installApkFromUri(uri, name)
+                forZipBuild -> jarvisCore.importZipProject(uri, name)
+                else -> {
+                    jarvisCore.setAttachedMedia(
+                        AttachedMedia(
+                            label = name,
+                            mimeType = context.contentResolver.getType(uri) ?: "application/pdf",
+                            uriString = uri.toString()
+                        )
                     )
-                )
-                runCatching {
-                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/pdf")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    runCatching {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/pdf")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(viewIntent)
+                    }.onFailure {
+                        Toast.makeText(context, "Attached $name (no viewer installed to open directly).", Toast.LENGTH_SHORT).show()
                     }
-                    context.startActivity(viewIntent)
-                }.onFailure {
-                    Toast.makeText(context, "Attached $name (no viewer installed to open directly).", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -283,6 +292,11 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     )
                 }
                 is SystemEvent.LaunchDocumentPicker -> docPickerLauncher.launch(arrayOf(event.mimeType, "*/*"))
+                SystemEvent.LaunchApkPicker -> {
+                    pickingApkToInstall = true
+                    pickingZipForApk = false
+                    docPickerLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*"))
+                }
                 is SystemEvent.ShowToast -> Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -616,6 +630,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onCreateRepo = { name, isPrivate -> jarvisCore.createGitHubRepo(name, isPrivate) },
                     onPushProject = { proj -> jarvisCore.pushProjectToGitHub(proj) },
                     onRefreshRuns = { jarvisCore.refreshGitHubRuns() },
+                    onInstallApk = { jarvisCore.requestApkInstallPicker() },
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 

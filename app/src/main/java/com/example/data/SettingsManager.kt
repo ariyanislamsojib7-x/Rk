@@ -176,8 +176,13 @@ class SettingsManager(private val context: Context) {
                 LanguageMode.valueOf(prefs[Keys.LANGUAGE_MODE] ?: d.languageMode.name)
             }.getOrDefault(d.languageMode),
             voiceStyle = runCatching {
-                VoiceStyle.valueOf(prefs[Keys.VOICE_STYLE] ?: d.voiceStyle.name)
-            }.getOrDefault(d.voiceStyle),
+                val saved = VoiceStyle.valueOf(prefs[Keys.VOICE_STYLE] ?: d.voiceStyle.name)
+                if (saved == VoiceStyle.CALM || saved == VoiceStyle.CRISP || saved == VoiceStyle.WARM) {
+                    VoiceStyle.GEMINI_FEMALE
+                } else {
+                    saved
+                }
+            }.getOrDefault(VoiceStyle.GEMINI_FEMALE),
             listeningMode = runCatching {
                 ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: d.listeningMode.name)
             }.getOrDefault(d.listeningMode),

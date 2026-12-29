@@ -80,7 +80,7 @@ class GeminiTtsPlayer {
         return try {
             val audioPair = withContext(Dispatchers.IO) {
                 val model = modelForVoice(voiceName, languageCode)
-                val response = withTimeout(4500L) { model.generateContent(text) }
+                val response = withTimeout(10_000L) { model.generateContent(text) }
                 val part = response.candidates
                     .firstOrNull()
                     ?.content

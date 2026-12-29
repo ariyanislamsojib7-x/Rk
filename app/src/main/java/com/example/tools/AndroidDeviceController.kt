@@ -256,16 +256,94 @@ class AndroidDeviceController(
                 return startIntent(appIntent, "open_settings", "Opened Jarvis app permission settings.")
             }
             "airplane", "flight" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
-            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "hotspot", "tethering", "wifi_hotspot" -> Settings.ACTION_WIRELESS_SETTINGS
+            "data", "mobile_data", "cellular" -> Settings.ACTION_DATA_ROAMING_SETTINGS
+            "battery_saver", "power_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "developer", "dev_options" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            "unknown_apps", "install_apps" -> {
+                val unknownIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for Taspiya Ai.")
+            }
+            "downloads", "files" -> {
+                val dlIntent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                return startIntent(dlIntent, "open_settings", "Opened Downloads folder.")
+            }
             else -> Settings.ACTION_SETTINGS
         }
         val intent = Intent(action).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-        val note = if (section.lowercase() in listOf("wifi", "wi-fi", "bluetooth", "airplane")) {
+        val note = if (section.lowercase() in listOf("wifi", "wi-fi", "bluetooth", "airplane", "hotspot", "data")) {
             "Android restricts silent toggling of $section, so I opened official $section settings."
         } else {
             "Opened Android $section settings."
         }
         return startIntent(intent, "open_settings", note)
+    }
+
+    fun installApkFromUri(uri: Uri, displayName: String = "app.apk"): ToolExecutionResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                )
+            }
+            return ToolExecutionResult(
+                toolName = "install_apk",
+                status = ExecutionStatus.NEEDS_PERMISSION,
+                message = "Allow \"Install unknown apps\" for Taspiya Ai, then tap Install APK again for \"$displayName\"."
+            )
+        }
+        return try {
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(installIntent)
+            ToolExecutionResult(
+                toolName = "install_apk",
+                status = ExecutionStatus.OPENED,
+                message = "Opened Android Package Installer for \"$displayName\". Confirm Install on screen."
+            )
+        } catch (e: Exception) {
+            ToolExecutionResult(
+                toolName = "install_apk",
+                status = ExecutionStatus.FAILED,
+                message = "Could not launch APK installer: ${e.localizedMessage ?: "Unsupported file"}"
+            )
+        }
+    }
+
+    fun runSmartRoutine(preset: String): ToolExecutionResult {
+        return when (preset.lowercase()) {
+            "night", "sleep", "bedtime" -> {
+                setTorch(false)
+                setRingerMode("vibrate")
+                controlBrightness("min")
+                controlVolume("set", 15)
+                ToolExecutionResult("smart_routine", ExecutionStatus.SUCCESS, "Night mode active: Vibrate, low brightness, torch off, volume 15%.")
+            }
+            "meeting", "silent", "focus" -> {
+                setRingerMode("vibrate")
+                controlVolume("mute")
+                controlBrightness("set", 35)
+                ToolExecutionResult("smart_routine", ExecutionStatus.SUCCESS, "Meeting mode active: Vibrate, media muted, brightness 35%.")
+            }
+            "outdoor", "outside", "bright" -> {
+                setRingerMode("normal")
+                controlVolume("set", 85)
+                controlBrightness("max")
+                ToolExecutionResult("smart_routine", ExecutionStatus.SUCCESS, "Outdoor mode active: Normal ringer, volume 85%, max brightness.")
+            }
+            else -> ToolExecutionResult("smart_routine", ExecutionStatus.FAILED, "Unknown routine: $preset. Try night, meeting, or outdoor.")
+        }
     }
 
     fun createAlarm(hour: Int, minute: Int, label: String): ToolExecutionResult {

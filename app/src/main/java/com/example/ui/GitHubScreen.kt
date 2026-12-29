@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -82,9 +85,11 @@ fun GitHubScreen(
     onCreateRepo: (name: String, isPrivate: Boolean) -> Unit,
     onPushProject: (SavedProject) -> Unit,
     onRefreshRuns: () -> Unit,
+    onInstallApk: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var tokenInput by remember { mutableStateOf(settings.githubToken) }
     var showToken by remember { mutableStateOf(false) }
     var newRepoName by remember { mutableStateOf("") }
@@ -115,11 +120,27 @@ fun GitHubScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Create a GitHub Personal Access Token (classic: repo + workflow scopes) and paste it here. It stays privately on your phone only.",
+                    "Sign into GitHub using Google or your browser, then authorize a repo + workflow token. It stays privately on your phone only.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/login"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("github_google_signin_btn")
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign in to GitHub (Google / Browser)")
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
                         runCatching {
@@ -129,11 +150,11 @@ fun GitHubScreen(
                             )
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("github_generate_token_btn")
                 ) {
                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Generate Token on GitHub")
+                    Text("Step 2: Authorize Token (repo + workflow)")
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -143,11 +164,19 @@ fun GitHubScreen(
                     singleLine = true,
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        IconButton(onClick = { showToken = !showToken }) {
-                            Icon(
-                                if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle token visibility"
-                            )
+                        Row {
+                            IconButton(onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) tokenInput = pasted
+                            }) {
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste token from clipboard")
+                            }
+                            IconButton(onClick = { showToken = !showToken }) {
+                                Icon(
+                                    if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Toggle token visibility"
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("github_token_input")
@@ -371,6 +400,15 @@ fun GitHubScreen(
                                 }
                             }
                         }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onInstallApk,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("github_install_apk_btn")
+                    ) {
+                        Icon(Icons.Rounded.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Install Downloaded APK from Phone")
                     }
                 }
             }
