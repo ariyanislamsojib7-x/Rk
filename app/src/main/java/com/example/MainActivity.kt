@@ -15,6 +15,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,11 +25,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +88,11 @@ import com.example.ui.TaspiyaScreen
 import com.example.ui.ThemesScreen
 import com.example.ui.ToolsScreen
 import com.example.ui.VoiceAssistantScreen
+import com.example.ui.FeatureDirectoryScreen
+import com.example.ui.MessageAndSchedulerHubScreen
+import com.example.ui.QrAndDocStudioScreen
+import com.example.ui.SecuritySuiteScreen
+import com.example.ui.UtilitiesHubScreen
 import com.example.ui.resolveLivePose
 import com.example.ui.theme.JarvisUltimateTheme
 import kotlinx.coroutines.launch
@@ -162,6 +171,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var currentScreen by rememberSaveable { mutableStateOf(TaspiyaScreen.HOME) }
+    var utilityInitialTab by rememberSaveable { mutableStateOf(0) }
+    var msgSchedulerInitialTab by rememberSaveable { mutableStateOf(0) }
     var pickingProfilePhoto by rememberSaveable { mutableStateOf(false) }
     var pickingZipForApk by rememberSaveable { mutableStateOf(false) }
     var pickingApkToInstall by rememberSaveable { mutableStateOf(false) }
@@ -194,6 +205,10 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val notes by jarvisCore.notes.collectAsStateWithLifecycle()
     val reminders by jarvisCore.reminders.collectAsStateWithLifecycle()
     val expenses by jarvisCore.expenses.collectAsStateWithLifecycle()
+    val loans by jarvisCore.loans.collectAsStateWithLifecycle()
+    val clipboardItems by jarvisCore.clipboardItems.collectAsStateWithLifecycle()
+    val notificationLogs by jarvisCore.notificationLogs.collectAsStateWithLifecycle()
+    val scheduledTasks by jarvisCore.scheduledTasks.collectAsStateWithLifecycle()
     val liveWeather by jarvisCore.liveWeather.collectAsStateWithLifecycle()
     val savedProjects by jarvisCore.savedProjects.collectAsStateWithLifecycle()
     val builderBusy by jarvisCore.builderBusy.collectAsStateWithLifecycle()
@@ -376,6 +391,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 .imePadding(),
             color = MaterialTheme.colorScheme.background
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             when (currentScreen) {
                 TaspiyaScreen.HOME -> CompanionHomeScreen(
                     settings = settings,
@@ -385,10 +401,64 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     liveWeather = liveWeather,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onOpenChat = { currentScreen = TaspiyaScreen.CHAT },
-                    onOpenBuilder = { currentScreen = TaspiyaScreen.BUILDER },
+                    onOpenBuilder = { currentScreen = TaspiyaScreen.FEATURE_HUB },
                     onOpenCamera = openCameraVision,
                     onToggleMic = { jarvisCore.toggleHandsFreeOrb() },
                     onSelectCity = { preset -> jarvisCore.selectWeatherCity(preset) }
+                )
+
+                TaspiyaScreen.FEATURE_HUB -> FeatureDirectoryScreen(
+                    onNavigate = { target -> currentScreen = target },
+                    onOpenUtilityTab = { tab ->
+                        utilityInitialTab = tab
+                        currentScreen = TaspiyaScreen.UTILITIES_HUB
+                    },
+                    onOpenMsgSchedulerTab = { tab ->
+                        msgSchedulerInitialTab = tab
+                        currentScreen = TaspiyaScreen.MSG_SCHEDULER_HUB
+                    },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.SECURITY_LAB -> SecuritySuiteScreen(
+                    accessibilityConnected = accessibilityConnected,
+                    notificationAccessConnected = notificationAccessConnected,
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.QR_STUDIO -> QrAndDocStudioScreen(
+                    onSendToVisionOcr = { bmp ->
+                        jarvisCore.analyzeVisionBitmap(bmp, "Extract all readable text clearly from this scanned document.")
+                        currentScreen = TaspiyaScreen.CAMERA_VISION
+                    },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.UTILITIES_HUB -> UtilitiesHubScreen(
+                    initialTab = utilityInitialTab,
+                    loans = loans,
+                    clipboardItems = clipboardItems,
+                    onAddLoan = { p, amt, lent, due, note -> jarvisCore.addLoan(p, amt, lent, due, note) },
+                    onToggleLoanSettled = { id, settled -> jarvisCore.toggleLoanSettled(id, settled) },
+                    onDeleteLoan = { id -> jarvisCore.deleteLoan(id) },
+                    onSaveClipboardText = { jarvisCore.saveClipboardSnippet(it) },
+                    onTogglePinClipboard = { id, pin -> jarvisCore.toggleClipboardPin(id, pin) },
+                    onDeleteClipboard = { id -> jarvisCore.deleteClipboardSnippet(id) },
+                    onClearUnpinnedClipboard = { jarvisCore.clearUnpinnedClipboard() },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.MSG_SCHEDULER_HUB -> MessageAndSchedulerHubScreen(
+                    initialTab = msgSchedulerInitialTab,
+                    scheduledTasks = scheduledTasks,
+                    notificationLogs = notificationLogs,
+                    notificationAccessConnected = notificationAccessConnected,
+                    onOpenNotifSettings = { jarvisCore.deviceController.openSettingsScreen("notifications") },
+                    onScheduleTask = { t, m, d -> jarvisCore.scheduleTaskNotification(t, m, d) },
+                    onCancelTask = { jarvisCore.cancelScheduledTask(it) },
+                    onDeleteTask = { jarvisCore.deleteScheduledTask(it) },
+                    onClearNotificationLogs = { jarvisCore.clearNotificationLogs() },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 
                 TaspiyaScreen.CHAT -> Column(modifier = Modifier.fillMaxSize()) {
@@ -804,6 +874,33 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     ),
                     onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
                 )
+            }
+            val showFloatingAi = currentScreen !in setOf(
+                TaspiyaScreen.HOME,
+                TaspiyaScreen.CHAT,
+                TaspiyaScreen.VOICE_STUDIO,
+                TaspiyaScreen.CAMERA_VISION,
+                TaspiyaScreen.QR_STUDIO,
+                TaspiyaScreen.CHARACTER_SHOWCASE,
+                TaspiyaScreen.CHARACTER_CUSTOMIZE
+            )
+            if (showFloatingAi) {
+                FloatingActionButton(
+                    onClick = { currentScreen = TaspiyaScreen.VOICE_STUDIO },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = 18.dp)
+                        .testTag("floating_ai_voice_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Open Voice Assistant",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
             }
         }
     }

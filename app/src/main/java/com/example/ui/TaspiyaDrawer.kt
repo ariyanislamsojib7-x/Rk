@@ -38,8 +38,13 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,11 +69,16 @@ import java.io.File
 
 enum class TaspiyaScreen {
     HOME,
+    FEATURE_HUB,
     CHAT,
     CHARACTER_SHOWCASE,
     CHARACTER_CUSTOMIZE,
     VOICE_STUDIO,
     CAMERA_VISION,
+    QR_STUDIO,
+    SECURITY_LAB,
+    UTILITIES_HUB,
+    MSG_SCHEDULER_HUB,
     BUILDER,
     TERMUX,
     HISTORY,
@@ -188,6 +198,9 @@ fun TaspiyaDrawerContent(
                     DrawerItem(Icons.Rounded.Home, Color(0xFF38BDF8), "Companion Home", currentScreen == TaspiyaScreen.HOME) {
                         onNavigate(TaspiyaScreen.HOME)
                     }
+                    DrawerItem(Icons.Rounded.Apps, Color(0xFF06B6D4), "All-in-One Hub (Search)", currentScreen == TaspiyaScreen.FEATURE_HUB) {
+                        onNavigate(TaspiyaScreen.FEATURE_HUB)
+                    }
                     DrawerItem(Icons.AutoMirrored.Rounded.Chat, Color(0xFF0EA5E9), "AI Chat", currentScreen == TaspiyaScreen.CHAT) {
                         onNavigate(TaspiyaScreen.CHAT)
                     }
@@ -199,6 +212,18 @@ fun TaspiyaDrawerContent(
                     }
                     DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), "Camera Vision (Live AI)", currentScreen == TaspiyaScreen.CAMERA_VISION) {
                         onNavigate(TaspiyaScreen.CAMERA_VISION)
+                    }
+                    DrawerItem(Icons.Rounded.QrCodeScanner, Color(0xFF06B6D4), "QR & Document PDF Studio", currentScreen == TaspiyaScreen.QR_STUDIO) {
+                        onNavigate(TaspiyaScreen.QR_STUDIO)
+                    }
+                    DrawerItem(Icons.Rounded.Shield, Color(0xFFF59E0B), "Ethical Security Lab", currentScreen == TaspiyaScreen.SECURITY_LAB) {
+                        onNavigate(TaspiyaScreen.SECURITY_LAB)
+                    }
+                    DrawerItem(Icons.Rounded.Build, Color(0xFF38BDF8), "Power Utilities (Speed/Loans)", currentScreen == TaspiyaScreen.UTILITIES_HUB) {
+                        onNavigate(TaspiyaScreen.UTILITIES_HUB)
+                    }
+                    DrawerItem(Icons.Rounded.Schedule, Color(0xFFEAB308), "Scheduler & WhatsApp Hub", currentScreen == TaspiyaScreen.MSG_SCHEDULER_HUB) {
+                        onNavigate(TaspiyaScreen.MSG_SCHEDULER_HUB)
                     }
                     DrawerItem(Icons.Rounded.Code, Color(0xFF10B981), "Code & Project Builder", currentScreen == TaspiyaScreen.BUILDER) {
                         onNavigate(TaspiyaScreen.BUILDER)

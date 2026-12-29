@@ -59,6 +59,48 @@ data class ExpenseEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "loans")
+data class LoanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val personName: String,
+    val amount: Double,
+    val isLent: Boolean = true, // true = I lent (they owe me), false = I borrowed (I owe them)
+    val dueDateText: String = "",
+    val note: String = "",
+    val isSettled: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "clipboard_history")
+data class ClipboardEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val text: String,
+    val isPinned: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "notification_logs")
+data class NotificationLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val appName: String,
+    val packageName: String,
+    val title: String,
+    val preview: String,
+    val isImportant: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "scheduled_tasks")
+data class ScheduledTaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val message: String,
+    val triggerAtMillis: Long,
+    val workUuid: String = "",
+    val isCancelled: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ConversationDao {
     @Query("SELECT * FROM conversation_messages ORDER BY timestamp ASC")
@@ -137,15 +179,79 @@ interface ExpenseDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface LoanDao {
+    @Query("SELECT * FROM loans ORDER BY isSettled ASC, timestamp DESC")
+    fun observeLoans(): Flow<List<LoanEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(loan: LoanEntity): Long
+
+    @Query("UPDATE loans SET isSettled = :settled WHERE id = :id")
+    suspend fun setSettled(id: Long, settled: Boolean)
+
+    @Query("DELETE FROM loans WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface ClipboardDao {
+    @Query("SELECT * FROM clipboard_history ORDER BY isPinned DESC, timestamp DESC LIMIT 100")
+    fun observeItems(): Flow<List<ClipboardEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: ClipboardEntity): Long
+
+    @Query("UPDATE clipboard_history SET isPinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean)
+
+    @Query("DELETE FROM clipboard_history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM clipboard_history WHERE isPinned = 0")
+    suspend fun clearUnpinned()
+}
+
+@Dao
+interface NotificationLogDao {
+    @Query("SELECT * FROM notification_logs ORDER BY timestamp DESC LIMIT 150")
+    fun observeLogs(): Flow<List<NotificationLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(log: NotificationLogEntity): Long
+
+    @Query("DELETE FROM notification_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ScheduledTaskDao {
+    @Query("SELECT * FROM scheduled_tasks ORDER BY isCancelled ASC, triggerAtMillis ASC")
+    fun observeTasks(): Flow<List<ScheduledTaskEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(task: ScheduledTaskEntity): Long
+
+    @Query("UPDATE scheduled_tasks SET isCancelled = 1 WHERE id = :id")
+    suspend fun markCancelled(id: Long)
+
+    @Query("DELETE FROM scheduled_tasks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
 @Database(
     entities = [
         ConversationMessageEntity::class,
         MemoryEntity::class,
         NoteEntity::class,
         ReminderEntity::class,
-        ExpenseEntity::class
+        ExpenseEntity::class,
+        LoanEntity::class,
+        ClipboardEntity::class,
+        NotificationLogEntity::class,
+        ScheduledTaskEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class JarvisDatabase : RoomDatabase() {
@@ -154,6 +260,10 @@ abstract class JarvisDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun reminderDao(): ReminderDao
     abstract fun expenseDao(): ExpenseDao
+    abstract fun loanDao(): LoanDao
+    abstract fun clipboardDao(): ClipboardDao
+    abstract fun notificationLogDao(): NotificationLogDao
+    abstract fun scheduledTaskDao(): ScheduledTaskDao
 
     companion object {
         @Volatile

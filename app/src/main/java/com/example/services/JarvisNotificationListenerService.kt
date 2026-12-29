@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class NotificationDigest(
     val key: String,
@@ -51,18 +52,34 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val combined = "$title $text".lowercase()
         if (title.isEmpty() && text.isEmpty()) return
         val isSensitive = sensitiveTokens.any { combined.contains(it) }
-        val safeText = if (isSensitive) "[Sensitive code hidden for privacy]" else text.take(120)
-        _incomingEvents.tryEmit(
-            NotificationDigest(
-                key = sbn.key,
-                appPackage = sbn.packageName.substringAfterLast('.'),
-                title = title.ifEmpty { "Notification" },
-                preview = safeText,
-                timestamp = sbn.postTime,
-                fullPackage = sbn.packageName,
-                isIncomingCall = isCall
-            )
+        val safeText = if (isSensitive) "[Sensitive code hidden for privacy]" else text.take(160)
+        val appLabel = sbn.packageName.substringAfterLast('.')
+        val important = isCall || listOf("urgent", "important", "missed call", "payment", "alert", "due").any { combined.contains(it) }
+        val digest = NotificationDigest(
+            key = sbn.key,
+            appPackage = appLabel,
+            title = title.ifEmpty { "Notification" },
+            preview = safeText,
+            timestamp = sbn.postTime,
+            fullPackage = sbn.packageName,
+            isIncomingCall = isCall
         )
+        _incomingEvents.tryEmit(digest)
+        runCatching {
+            val dao = com.example.data.JarvisDatabase.getInstance(applicationContext).notificationLogDao()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                dao.insert(
+                    com.example.data.NotificationLogEntity(
+                        appName = appLabel,
+                        packageName = sbn.packageName,
+                        title = digest.title,
+                        preview = safeText,
+                        isImportant = important,
+                        timestamp = sbn.postTime
+                    )
+                )
+            }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

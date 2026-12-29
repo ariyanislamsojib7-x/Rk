@@ -101,6 +101,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val noteDao = database.noteDao()
     private val reminderDao = database.reminderDao()
     private val expenseDao = database.expenseDao()
+    private val loanDao = database.loanDao()
+    private val clipboardDao = database.clipboardDao()
+    private val notificationLogDao = database.notificationLogDao()
+    private val scheduledTaskDao = database.scheduledTaskDao()
 
     val settingsManager = SettingsManager(appContext)
     val memoryManager = MemoryManager(database.memoryDao())
@@ -188,6 +192,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val expenses: StateFlow<List<ExpenseEntity>> = expenseDao.observeExpenses()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val loans: StateFlow<List<com.example.data.LoanEntity>> = loanDao.observeLoans()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val clipboardItems: StateFlow<List<com.example.data.ClipboardEntity>> = clipboardDao.observeItems()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notificationLogs: StateFlow<List<com.example.data.NotificationLogEntity>> = notificationLogDao.observeLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val scheduledTasks: StateFlow<List<com.example.data.ScheduledTaskEntity>> = scheduledTaskDao.observeTasks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _liveWeather = MutableStateFlow<LiveWeather?>(null)
@@ -1924,6 +1940,79 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             )
         }
         return true
+    }
+
+    fun addLoan(person: String, amount: Double, isLent: Boolean, dueDate: String, note: String) {
+        viewModelScope.launch {
+            loanDao.insert(
+                com.example.data.LoanEntity(
+                    personName = person,
+                    amount = amount,
+                    isLent = isLent,
+                    dueDateText = dueDate,
+                    note = note
+                )
+            )
+        }
+    }
+
+    fun toggleLoanSettled(id: Long, settled: Boolean) {
+        viewModelScope.launch { loanDao.setSettled(id, settled) }
+    }
+
+    fun deleteLoan(id: Long) {
+        viewModelScope.launch { loanDao.deleteById(id) }
+    }
+
+    fun saveClipboardSnippet(text: String) {
+        viewModelScope.launch { clipboardDao.insert(com.example.data.ClipboardEntity(text = text)) }
+    }
+
+    fun toggleClipboardPin(id: Long, pinned: Boolean) {
+        viewModelScope.launch { clipboardDao.setPinned(id, pinned) }
+    }
+
+    fun deleteClipboardSnippet(id: Long) {
+        viewModelScope.launch { clipboardDao.deleteById(id) }
+    }
+
+    fun clearUnpinnedClipboard() {
+        viewModelScope.launch { clipboardDao.clearUnpinned() }
+    }
+
+    fun clearNotificationLogs() {
+        viewModelScope.launch { notificationLogDao.clearAll() }
+    }
+
+    fun scheduleTaskNotification(title: String, message: String, delayMinutes: Long) {
+        viewModelScope.launch {
+            val uuid = com.example.services.ScheduledTaskWorker.scheduleNotification(
+                context = appContext,
+                title = title,
+                message = message,
+                delayMinutes = delayMinutes
+            )
+            scheduledTaskDao.insert(
+                com.example.data.ScheduledTaskEntity(
+                    title = title,
+                    message = message,
+                    triggerAtMillis = System.currentTimeMillis() + delayMinutes * 60_000L,
+                    workUuid = uuid.toString()
+                )
+            )
+            _systemEvents.tryEmit(SystemEvent.ShowToast("Task scheduled for $delayMinutes min from now."))
+        }
+    }
+
+    fun cancelScheduledTask(task: com.example.data.ScheduledTaskEntity) {
+        viewModelScope.launch {
+            com.example.services.ScheduledTaskWorker.cancelTask(appContext, task.workUuid)
+            scheduledTaskDao.markCancelled(task.id)
+        }
+    }
+
+    fun deleteScheduledTask(id: Long) {
+        viewModelScope.launch { scheduledTaskDao.deleteById(id) }
     }
 
     override fun onCleared() {
