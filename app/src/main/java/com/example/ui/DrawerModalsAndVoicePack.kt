@@ -262,15 +262,21 @@ fun SelectVoiceDialog(
 @Composable
 fun SelectModelDialog(
     selectedModelId: String,
+    detectedModelsSerialized: String = "",
     onSelectModel: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val models = remember {
-        listOf(
-            Triple(GeminiService.MODEL_FAST, "2.5 Flash", "Default. Balanced speed & smart replies"),
-            Triple(GeminiService.MODEL_FLASH_LITE, "2.5 Flash Live", "Ultra-fast voice response mode"),
-            Triple(GeminiService.MODEL_PRO_THINKING, "2.5 Thinking Pro", "Deeper reasoning, coding & tools")
-        )
+    val models = remember(detectedModelsSerialized) {
+        val detected = GeminiService.deserializeModels(detectedModelsSerialized)
+        if (detected.isNotEmpty()) {
+            detected.take(10).map { Triple(it.id, it.displayName, it.description.ifBlank { it.id }) }
+        } else {
+            listOf(
+                Triple("gemini-3.8-flash", "Gemini 3.8 Flash", "Default. Latest fast multimodal model"),
+                Triple("gemini-2.5-flash", "Gemini 2.5 Flash", "Balanced speed & smart replies"),
+                Triple("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "Ultra-fast lightweight voice mode")
+            )
+        }
     }
     val accents = listOf(ElectricCyan, NeonViolet, StatusEmerald)
     val icons = listOf(Icons.Rounded.Bolt, Icons.Rounded.GraphicEq, Icons.Rounded.Psychology)
@@ -282,7 +288,9 @@ fun SelectModelDialog(
             border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f))
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -290,9 +298,14 @@ fun SelectModelDialog(
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
+                Text(
+                    text = if (detectedModelsSerialized.isNotBlank()) "Auto-detected from your API key:" else "Connect an API key to auto-detect all models.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 models.forEachIndexed { idx, (modelId, label, desc) ->
-                    val active = GeminiService.normalizeModelId(selectedModelId) == modelId
-                    val accent = accents[idx]
+                    val active = GeminiService.normalizeModelId(selectedModelId).equals(modelId, ignoreCase = true)
+                    val accent = accents[idx % accents.size]
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = if (active) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -321,7 +334,7 @@ fun SelectModelDialog(
                                     .border(1.dp, accent, RoundedCornerShape(14.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(icons[idx], contentDescription = null, tint = accent)
+                                Icon(icons[idx % icons.size], contentDescription = null, tint = accent)
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -487,7 +500,7 @@ fun VoicePackScreen(
             testTagPrefix = "voice_pack"
         )
 
-        if (settings.customGeminiKey.isBlank()) {
+        if (settings.customGeminiKey.isBlank() || !settings.geminiKeyVerified) {
             GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = StatusAmber.copy(alpha = 0.65f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = StatusAmber)

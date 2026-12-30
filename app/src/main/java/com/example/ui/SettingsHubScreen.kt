@@ -131,7 +131,7 @@ fun SettingsHubScreen(
         val items: List<Triple<String, String, Pair<ImageVector, () -> Unit>>> = listOf(
             Triple("1. General Settings", "Assistant name, owner name & instructions", Icons.Rounded.Settings to { onNavigate(TaspiyaScreen.PROFILE) }),
             Triple("2. AI Configuration", "Model: ${settings.geminiModelId}", Icons.Rounded.AutoAwesome to { onNavigate(TaspiyaScreen.API_CONFIG) }),
-            Triple("3. Gemini API Key", if (settings.customGeminiKey.isNotBlank()) "Key configured (Direct API)" else "Paste key to activate voice & AI", Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
+            Triple("3. Gemini API Key", if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified • ${settings.geminiModelId}" else "Paste valid key to activate voice & AI", Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
             Triple("4. ElevenLabs API", if (settings.elevenLabsApiKey.isNotBlank()) "Key configured" else "Optional neural voice key", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.API_CONFIG) }),
             Triple("5. Voice Settings", "${settings.voiceProvider.label} • ${settings.voiceStyle.label}", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.SETTINGS) }),
             Triple("6. Wake Word Settings", "\"${settings.wakeWord}\" / \"${settings.sleepWord}\"", Icons.Rounded.WifiTethering to { onNavigate(TaspiyaScreen.SETTINGS) }),
@@ -186,6 +186,7 @@ fun ApiConfigScreen(
     settings: AssistantSettings,
     testStatus: String,
     testError: String?,
+    isTesting: Boolean = false,
     onSaveGeminiKey: (String) -> Unit,
     onSaveGroqKey: (String) -> Unit,
     onSaveElevenLabs: (apiKey: String, voiceId: String, modelId: String) -> Unit,
@@ -193,7 +194,7 @@ fun ApiConfigScreen(
     onSaveGeminiModel: (String) -> Unit,
     onSaveCustomInstructions: (String) -> Unit,
     onTestElevenLabs: (String) -> Unit,
-    onTestGemini: () -> Unit,
+    onTestGemini: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -205,7 +206,11 @@ fun ApiConfigScreen(
     var elevenModel by remember(settings.elevenLabsModelId) { mutableStateOf(settings.elevenLabsModelId) }
     var modelInput by remember(settings.geminiModelId) { mutableStateOf(settings.geminiModelId) }
     var instructions by remember(settings.customInstructions) { mutableStateOf(settings.customInstructions) }
-    val hasGeminiKey = settings.customGeminiKey.isNotBlank()
+    val isVerifiedOnline = settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified
+    val hasFailedError = !testError.isNullOrBlank() && testError.startsWith("FAILED", ignoreCase = true)
+    val detectedModels = remember(settings.detectedGeminiModels) {
+        com.example.ai.GeminiService.deserializeModels(settings.detectedGeminiModels)
+    }
 
     Column(
         modifier = Modifier
@@ -223,9 +228,20 @@ fun ApiConfigScreen(
         )
 
         // Primary Gemini API Key Card
+        val cardColor = when {
+            isVerifiedOnline -> StatusEmerald
+            hasFailedError -> StatusCoral
+            else -> com.example.ui.theme.StatusAmber
+        }
+        val badgeText = when {
+            isTesting -> "CHECKING…"
+            isVerifiedOnline -> "ONLINE"
+            hasFailedError -> "FAILED"
+            else -> "KEY NEEDED"
+        }
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            borderColor = if (hasGeminiKey) StatusEmerald.copy(alpha = 0.6f) else com.example.ui.theme.StatusAmber.copy(alpha = 0.7f)
+            borderColor = cardColor.copy(alpha = 0.65f)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -235,16 +251,20 @@ fun ApiConfigScreen(
                 Text(
                     text = "Gemini API Key",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (hasGeminiKey) StatusEmerald else com.example.ui.theme.StatusAmber
+                    color = cardColor
                 )
                 StatusBadge(
-                    label = if (hasGeminiKey) "ONLINE" else "KEY NEEDED",
-                    color = if (hasGeminiKey) StatusEmerald else com.example.ui.theme.StatusAmber
+                    label = badgeText,
+                    color = cardColor
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Paste your Gemini API key below to activate Voice, Chat, Camera Vision, Builder, and Termux AI. Stored privately on this device only (no Firebase).",
+                text = if (isVerifiedOnline) {
+                    "Verified & connected with auto-detected model: ${settings.geminiModelId}. Female voice (${settings.selectedGeminiVoiceName}) is active by default."
+                } else {
+                    "Paste your valid Gemini API key. TASFIA AI auto-detects every model enabled for your key (Flash, Pro, Thinking, TTS) and rejects invalid keys."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -266,12 +286,14 @@ fun ApiConfigScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onSaveGeminiKey(geminiKey) },
+                    enabled = !isTesting,
                     modifier = Modifier.weight(1.2f).heightIn(min = 48.dp).testTag("api_gemini_save_btn")
                 ) {
-                    Text("Save & Connect")
+                    Text(if (isTesting) "Verifying…" else "Save & Connect")
                 }
                 OutlinedButton(
-                    onClick = onTestGemini,
+                    onClick = { onTestGemini(geminiKey) },
+                    enabled = !isTesting,
                     modifier = Modifier.weight(0.9f).heightIn(min = 48.dp)
                 ) {
                     Text("Test Key")
@@ -322,12 +344,50 @@ fun ApiConfigScreen(
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Gemini Model & Optional Groq Backup", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-            Spacer(Modifier.height(6.dp))
+            Text("Gemini Model (Auto-Detected) & Groq Backup", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            if (detectedModels.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Tap any model supported by your API key (${detectedModels.size} detected):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusEmerald
+                )
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    detectedModels.take(8).forEach { m ->
+                        val active = settings.geminiModelId.equals(m.id, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) StatusEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, if (active) StatusEmerald else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    modelInput = m.id
+                                    onSaveGeminiModel(m.id)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(m.id, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(m.displayName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (active) StatusBadge("ACTIVE", StatusEmerald)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = modelInput,
                 onValueChange = { modelInput = it },
-                label = { Text("Preferred Gemini Model (e.g., gemini-2.5-flash)") },
+                label = { Text("Active Gemini Model (auto-detected)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

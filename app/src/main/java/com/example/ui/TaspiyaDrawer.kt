@@ -172,16 +172,16 @@ fun TaspiyaDrawerContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(4.dp))
-                        val hasKey = settings.customGeminiKey.isNotBlank()
+                        val isOnline = settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (hasKey) Color(0xFF10B981).copy(alpha = 0.22f) else Color(0xFFF59E0B).copy(alpha = 0.20f),
-                            border = BorderStroke(1.dp, if (hasKey) Color(0xFF10B981) else Color(0xFFF59E0B))
+                            color = if (isOnline) Color(0xFF10B981).copy(alpha = 0.22f) else Color(0xFFF59E0B).copy(alpha = 0.20f),
+                            border = BorderStroke(1.dp, if (isOnline) Color(0xFF10B981) else Color(0xFFF59E0B))
                         ) {
                             Text(
-                                text = if (hasKey) "● ONLINE • API KEY" else "● OFFLINE • API KEY",
+                                text = if (isOnline) "● ONLINE • ${settings.geminiModelId.take(16)}" else "● OFFLINE • API KEY",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (hasKey) Color(0xFF34D399) else Color(0xFFFBBF24),
+                                color = if (isOnline) Color(0xFF34D399) else Color(0xFFFBBF24),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }

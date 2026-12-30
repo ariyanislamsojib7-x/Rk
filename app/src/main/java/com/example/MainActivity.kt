@@ -249,6 +249,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val visionError by jarvisCore.visionError.collectAsStateWithLifecycle()
     val apiTestStatus by jarvisCore.apiTestStatus.collectAsStateWithLifecycle()
     val apiTestError by jarvisCore.apiTestError.collectAsStateWithLifecycle()
+    val apiKeyTesting by jarvisCore.apiKeyTesting.collectAsStateWithLifecycle()
     val lastToolTrace by jarvisCore.lastToolTrace.collectAsStateWithLifecycle()
     val pendingConfirmation by jarvisCore.pendingConfirmation.collectAsStateWithLifecycle()
     val pendingMemory by jarvisCore.pendingMemorySuggestion.collectAsStateWithLifecycle()
@@ -870,6 +871,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     settings = settings,
                     testStatus = apiTestStatus,
                     testError = apiTestError,
+                    isTesting = apiKeyTesting,
                     onSaveGeminiKey = { jarvisCore.updateGeminiApiKeyAndConnect(it) },
                     onSaveGroqKey = { jarvisCore.updateCustomGroqKey(it) },
                     onSaveElevenLabs = { key, voiceId, modelId -> jarvisCore.saveElevenLabsConfig(key, voiceId, modelId) },
@@ -877,7 +879,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onSaveGeminiModel = { jarvisCore.updateGeminiModelId(it) },
                     onSaveCustomInstructions = { jarvisCore.updateCustomInstructions(it) },
                     onTestElevenLabs = { jarvisCore.testElevenLabsConnection(it) },
-                    onTestGemini = { jarvisCore.testGeminiConnection() },
+                    onTestGemini = { keyInput -> jarvisCore.testGeminiConnection(keyInput) },
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 
@@ -921,7 +923,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     sections = listOf(
                         "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
                         "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
-                        "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank()) "Connected" else "Missing"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
+                        "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified (${settings.geminiModelId})" else "Not Verified"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
                     ),
                     onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
                 )
@@ -1025,6 +1027,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     if (showSelectModelDialog) {
         SelectModelDialog(
             selectedModelId = settings.geminiModelId,
+            detectedModelsSerialized = settings.detectedGeminiModels,
             onSelectModel = { jarvisCore.updateGeminiModelId(it) },
             onDismiss = { showSelectModelDialog = false }
         )

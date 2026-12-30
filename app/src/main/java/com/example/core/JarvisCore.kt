@@ -221,15 +221,22 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun requireGeminiApiKey(showDialog: Boolean = true): Boolean {
-        val hasKey = settings.value.customGeminiKey.isNotBlank()
-        if (!hasKey) {
-            if (showDialog) {
-                _missingApiKeyWarning.value = MISSING_GEMINI_API_KEY_ERROR
+        val s = settings.value
+        val hasKey = s.customGeminiKey.isNotBlank()
+        val verified = hasKey && s.geminiKeyVerified
+        if (!verified) {
+            val msg = if (!hasKey) {
+                MISSING_GEMINI_API_KEY_ERROR
+            } else {
+                com.example.ai.UNVERIFIED_GEMINI_API_KEY_ERROR
             }
-            _activeStatusLine.value = MISSING_GEMINI_API_KEY_ERROR
-            _lastError.value = MISSING_GEMINI_API_KEY_ERROR
+            if (showDialog) {
+                _missingApiKeyWarning.value = msg
+            }
+            _activeStatusLine.value = msg
+            _lastError.value = msg
         }
-        return hasKey
+        return verified
     }
 
     private val _liveWeather = MutableStateFlow<LiveWeather?>(null)
@@ -285,6 +292,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     private val _apiTestError = MutableStateFlow<String?>(null)
     val apiTestError: StateFlow<String?> = _apiTestError.asStateFlow()
+
+    private val _apiKeyTesting = MutableStateFlow(false)
+    val apiKeyTesting: StateFlow<Boolean> = _apiKeyTesting.asStateFlow()
 
     val accessibilityConnected: StateFlow<Boolean> = accessibilityController.isConnected
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
@@ -981,9 +991,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun speakMessageAloud(text: String, languageHint: String = "bn") {
         val s = settings.value
         val hasVoiceKey = if (s.voiceProvider == VoiceProviderMode.ELEVENLABS) {
-            s.elevenLabsApiKey.isNotBlank() || s.customGeminiKey.isNotBlank()
+            s.elevenLabsApiKey.isNotBlank() || (s.customGeminiKey.isNotBlank() && s.geminiKeyVerified)
         } else {
-            s.customGeminiKey.isNotBlank()
+            s.customGeminiKey.isNotBlank() && s.geminiKeyVerified
         }
         if (!hasVoiceKey) {
             requireGeminiApiKey()
@@ -1093,6 +1103,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             ) + if (savedPeopleHint.isNotBlank()) "\nSAVED PEOPLE (prioritize before phone contacts): $savedPeopleHint" else ""
 
             try {
+                val detectedIds = com.example.ai.GeminiService.deserializeModels(currentSettings.detectedGeminiModels).map { it.id }
                 val plan = geminiService.planCommand(
                     apiKey = currentSettings.customGeminiKey,
                     modelId = currentSettings.geminiModelId,
@@ -1102,6 +1113,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     userInput = displayPrompt,
                     attachedImage = media?.bitmap,
                     thinkHarder = _thinkHarder.value,
+                    fallbackModels = detectedIds,
+                    onModelUsed = { usedModel ->
+                        viewModelScope.launch { settingsManager.updateGeminiModelId(usedModel) }
+                    },
                     onFirstChunk = {
                         _activeStatusLine.value = "Receiving reply…"
                     }
@@ -1562,7 +1577,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun testAssistantVoice() {
         val s = settings.value
         if (s.voiceProvider == VoiceProviderMode.ELEVENLABS) {
-            if (s.elevenLabsApiKey.isBlank() && s.customGeminiKey.isBlank()) {
+            if (s.elevenLabsApiKey.isBlank() && !(s.customGeminiKey.isNotBlank() && s.geminiKeyVerified)) {
                 requireGeminiApiKey()
                 return
             }
@@ -1622,6 +1637,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
 
         val useElevenLabs = s.voiceProvider == VoiceProviderMode.ELEVENLABS && s.elevenLabsApiKey.isNotBlank()
+        val preferFemaleVoice = !s.voiceStyle.name.contains("MALE", ignoreCase = true)
         val geminiVoice = s.selectedGeminiVoiceName.ifBlank { s.voiceStyle.geminiVoiceName.ifBlank { "Aoede" } }
 
         when {
@@ -1637,11 +1653,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         onComplete = { onDone() }
                     )
                     if (!played) {
-                        val gPlayed = if (s.customGeminiKey.isNotBlank()) {
+                        val gPlayed = if (s.customGeminiKey.isNotBlank() && s.geminiKeyVerified) {
                             geminiTtsPlayer.synthesizeAndPlay(
                                 apiKey = s.customGeminiKey,
                                 text = text,
                                 voiceName = geminiVoice,
+                                ttsModelId = s.geminiTtsModelId,
                                 onStart = { _geminiSpeaking.value = true },
                                 onComplete = { onDone() }
                             )
@@ -1653,7 +1670,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                                 rate = s.ttsRate,
                                 pitch = s.ttsPitch,
                                 preferBengali = preferBengali,
-                                preferFemale = s.voiceStyle.preferFemale,
+                                preferFemale = preferFemaleVoice,
                                 preferredVoiceName = s.preferredVoiceName,
                                 onDone = onDone
                             )
@@ -1661,13 +1678,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            s.voiceProvider != VoiceProviderMode.DEVICE_TTS && s.customGeminiKey.isNotBlank() -> {
+            s.voiceProvider != VoiceProviderMode.DEVICE_TTS && s.customGeminiKey.isNotBlank() && s.geminiKeyVerified -> {
                 _geminiSpeaking.value = true
                 ttsJob = viewModelScope.launch {
                     val played = geminiTtsPlayer.synthesizeAndPlay(
                         apiKey = s.customGeminiKey,
                         text = text,
                         voiceName = geminiVoice,
+                        ttsModelId = s.geminiTtsModelId,
                         onStart = { _geminiSpeaking.value = true },
                         onComplete = { onDone() }
                     )
@@ -1678,7 +1696,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                             rate = s.ttsRate,
                             pitch = s.ttsPitch,
                             preferBengali = preferBengali,
-                            preferFemale = s.voiceStyle.preferFemale,
+                            preferFemale = preferFemaleVoice,
                             preferredVoiceName = s.preferredVoiceName,
                             onDone = onDone
                         )
@@ -1691,7 +1709,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     rate = s.ttsRate,
                     pitch = s.ttsPitch,
                     preferBengali = preferBengali,
-                    preferFemale = s.voiceStyle.preferFemale,
+                    preferFemale = preferFemaleVoice,
                     preferredVoiceName = s.preferredVoiceName,
                     onDone = onDone
                 )
@@ -1789,24 +1807,44 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
     fun updateGeminiApiKeyAndConnect(apiKey: String) = viewModelScope.launch {
         val clean = apiKey.trim()
-        settingsManager.updateCustomGeminiKey(clean)
-        if (clean.isNotBlank()) {
+        if (clean.isBlank()) {
+            settingsManager.clearGeminiVerification(clearKey = true)
+            _apiTestStatus.value = "API key cleared."
+            _apiTestError.value = null
+            _apiKeyTesting.value = false
+            return@launch
+        }
+        _apiKeyTesting.value = true
+        _apiTestStatus.value = "Verifying key & auto-detecting all available Gemini models…"
+        _apiTestError.value = null
+        val result = geminiService.verifyAndAutoSelectModel(
+            apiKey = clean,
+            preferredModelId = settings.value.geminiModelId
+        )
+        _apiKeyTesting.value = false
+        if (result.ok) {
+            settingsManager.saveVerifiedGeminiSession(
+                apiKey = clean,
+                activeModelId = result.activeModelId,
+                ttsModelId = result.detectedTtsModelId,
+                serializedModels = com.example.ai.GeminiService.serializeModels(result.availableModels)
+            )
+            // Keep female voice active by default when connecting
+            if (settings.value.selectedGeminiVoiceName.isBlank()) {
+                settingsManager.updateSelectedGeminiVoiceName("Aoede")
+            }
             _missingApiKeyWarning.value = null
             _lastError.value = null
             _visionError.value = null
-            _activeStatusLine.value = "Gemini API key saved — voice ready!"
-            _apiTestStatus.value = "API key saved! Testing connection…"
+            _activeStatusLine.value = "Connected • ${result.activeModelId}"
+            _apiTestStatus.value = "✓ Connected! Auto-selected: ${result.activeModelId} (${result.availableModels.size} models detected)."
             _apiTestError.value = null
-            geminiService.testConnection(clean, settings.value.geminiModelId).fold(
-                onSuccess = { _apiTestStatus.value = "Connected! $it" },
-                onFailure = {
-                    _apiTestStatus.value = ""
-                    _apiTestError.value = it.localizedMessage ?: "Gemini API key test failed."
-                }
-            )
         } else {
-            _apiTestStatus.value = "API key cleared."
-            _apiTestError.value = null
+            settingsManager.clearGeminiVerification(clearKey = true)
+            val err = result.errorMessage ?: "Invalid Gemini API key. Connection failed."
+            _apiTestStatus.value = ""
+            _apiTestError.value = "FAILED: $err"
+            _activeStatusLine.value = MISSING_GEMINI_API_KEY_ERROR
         }
     }
     fun updateSelectedGeminiVoiceName(name: String) = viewModelScope.launch {
@@ -1841,8 +1879,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
     fun updateGeminiModelId(modelId: String) = viewModelScope.launch {
-        settingsManager.updateGeminiModelId(modelId)
-        _apiTestStatus.value = "Preferred Gemini model updated to ${modelId.trim()}."
+        val clean = modelId.trim().removePrefix("models/").trim()
+        settingsManager.updateGeminiModelId(clean)
+        _apiTestStatus.value = "Preferred Gemini model set to $clean."
+        _apiTestError.value = null
     }
     fun updateCustomInstructions(text: String) = viewModelScope.launch {
         settingsManager.updateCustomInstructions(text)
@@ -1871,33 +1911,46 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun testGeminiConnection() {
-        val s = settings.value
-        if (s.customGeminiKey.isBlank()) {
+    fun testGeminiConnection(overrideKey: String? = null) {
+        val keyToTest = overrideKey?.trim()?.ifBlank { settings.value.customGeminiKey } ?: settings.value.customGeminiKey
+        if (keyToTest.isBlank()) {
             _apiTestStatus.value = ""
             _apiTestError.value = MISSING_GEMINI_API_KEY_ERROR
             _missingApiKeyWarning.value = MISSING_GEMINI_API_KEY_ERROR
             return
         }
         viewModelScope.launch {
-            _apiTestStatus.value = "Testing Gemini API key…"
+            _apiKeyTesting.value = true
+            _apiTestStatus.value = "Testing key & auto-detecting Gemini models…"
             _apiTestError.value = null
-            geminiService.testConnection(s.customGeminiKey, s.geminiModelId).fold(
-                onSuccess = { _apiTestStatus.value = it },
-                onFailure = {
-                    _apiTestStatus.value = ""
-                    _apiTestError.value = it.localizedMessage ?: "Gemini connection failed."
-                }
-            )
+            val result = geminiService.verifyAndAutoSelectModel(keyToTest, settings.value.geminiModelId)
+            _apiKeyTesting.value = false
+            if (result.ok) {
+                settingsManager.saveVerifiedGeminiSession(
+                    apiKey = keyToTest,
+                    activeModelId = result.activeModelId,
+                    ttsModelId = result.detectedTtsModelId,
+                    serializedModels = com.example.ai.GeminiService.serializeModels(result.availableModels)
+                )
+                _missingApiKeyWarning.value = null
+                _lastError.value = null
+                _visionError.value = null
+                _apiTestStatus.value = "✓ Connected! Active model: ${result.activeModelId} (${result.availableModels.size} models detected)."
+            } else {
+                settingsManager.clearGeminiVerification(clearKey = true)
+                _apiTestStatus.value = ""
+                _apiTestError.value = "FAILED: ${result.errorMessage ?: "Gemini key verification failed."}"
+            }
         }
     }
 
     fun analyzeVisionBitmap(bitmap: Bitmap, prompt: String, speakResult: Boolean = true) {
         val s = settings.value
-        if (s.customGeminiKey.isBlank()) {
+        if (!s.customGeminiKey.isNotBlank() || !s.geminiKeyVerified) {
+            val msg = if (s.customGeminiKey.isBlank()) MISSING_GEMINI_API_KEY_ERROR else com.example.ai.UNVERIFIED_GEMINI_API_KEY_ERROR
             _visionResult.value = ""
-            _visionError.value = "Error: $MISSING_GEMINI_API_KEY_ERROR"
-            _missingApiKeyWarning.value = MISSING_GEMINI_API_KEY_ERROR
+            _visionError.value = "Error: $msg"
+            _missingApiKeyWarning.value = msg
             return
         }
         if (_visionBusy.value) return
@@ -1905,6 +1958,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _visionBusy.value = true
             _visionError.value = null
             _visionResult.value = ""
+            val detectedIds = com.example.ai.GeminiService.deserializeModels(s.detectedGeminiModels).map { it.id }
             runCatching {
                 geminiService.analyzeScreenOrImage(
                     apiKey = s.customGeminiKey,
@@ -1912,6 +1966,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     prompt = prompt,
                     screenTextSummary = null,
                     image = bitmap,
+                    fallbackModels = detectedIds,
+                    onModelUsed = { usedModel ->
+                        viewModelScope.launch { settingsManager.updateGeminiModelId(usedModel) }
+                    },
                     onPartial = { partial -> _visionResult.value = partial }
                 )
             }.fold(
@@ -2080,7 +2138,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 rate = s.ttsRate,
                 pitch = s.ttsPitch,
                 preferBengali = isBn || containsBengali(displayText),
-                preferFemale = s.voiceStyle.preferFemale,
+                preferFemale = !s.voiceStyle.name.contains("MALE", ignoreCase = true),
                 preferredVoiceName = s.preferredVoiceName,
                 onDone = {
                     _phase.value = AssistantPhase.IDLE

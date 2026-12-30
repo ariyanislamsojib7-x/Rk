@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -39,6 +40,7 @@ class GeminiTtsPlayer {
         apiKey: String,
         text: String,
         voiceName: String,
+        ttsModelId: String = "",
         onStart: () -> Unit = {},
         onComplete: () -> Unit = {}
     ): Boolean {
@@ -48,9 +50,21 @@ class GeminiTtsPlayer {
         stop()
         cancelled = false
 
+        val candidateModels = (listOf(ttsModelId.trim().removePrefix("models/")) + listOf(
+            GEMINI_TTS_MODEL,
+            "gemini-2.5-pro-preview-tts",
+            "gemini-2.5-flash-tts"
+        )).filter { it.isNotBlank() }.distinct()
+
         return try {
             val audioPair = withContext(Dispatchers.IO) {
-                requestGeminiAudio(cleanKey, text, safeVoice)
+                var result: Pair<ByteArray, String>? = null
+                for (model in candidateModels) {
+                    if (cancelled) break
+                    result = requestGeminiAudio(cleanKey, model, text, safeVoice)
+                    if (result != null) break
+                }
+                result
             }
 
             if (cancelled || audioPair == null) {
@@ -80,8 +94,9 @@ class GeminiTtsPlayer {
         }
     }
 
-    private fun requestGeminiAudio(apiKey: String, text: String, voiceName: String): Pair<ByteArray, String>? {
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_TTS_MODEL:generateContent?key=$apiKey"
+    private fun requestGeminiAudio(apiKey: String, modelId: String, text: String, voiceName: String): Pair<ByteArray, String>? {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$encodedKey"
         val body = JSONObject().apply {
             put("contents", JSONArray().apply {
                 put(JSONObject().apply {

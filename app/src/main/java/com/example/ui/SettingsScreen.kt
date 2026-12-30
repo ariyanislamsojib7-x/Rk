@@ -115,7 +115,7 @@ fun SettingsScreen(
 
         // Direct API Key Status Card (No Firebase)
         item {
-            val hasKey = settings.customGeminiKey.isNotBlank()
+            val hasKey = settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 borderColor = if (hasKey) StatusEmerald.copy(alpha = 0.55f) else StatusAmber.copy(alpha = 0.65f),
@@ -131,16 +131,16 @@ fun SettingsScreen(
                         Text("GEMINI API KEY MODE", style = MaterialTheme.typography.labelMedium, color = if (hasKey) StatusEmerald else StatusAmber)
                     }
                     StatusBadge(
-                        label = if (hasKey) "CONNECTED" else "KEY REQUIRED",
+                        label = if (hasKey) "VERIFIED" else "KEY REQUIRED",
                         color = if (hasKey) StatusEmerald else StatusAmber
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (hasKey) {
-                        "Your private Gemini API key is saved on this device. Voice, Chat, and Camera Vision connect directly to Gemini without Firebase."
+                        "Verified direct Gemini connection (${settings.geminiModelId}). Voice, Chat, and Camera Vision are ready."
                     } else {
-                        "Paste your Gemini API key first (menu > API Key). Voice, Chat, and Vision stay locked until your API key is saved."
+                        "Paste a valid Gemini API key first (menu > API Key). Voice, Chat, and Vision stay locked until verified."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface

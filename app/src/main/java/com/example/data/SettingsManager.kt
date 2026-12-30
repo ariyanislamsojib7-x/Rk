@@ -179,7 +179,10 @@ data class AssistantSettings(
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     val elevenLabsModelId: String = "eleven_v3",
     val selectedGeminiVoiceName: String = "Aoede",
-    val geminiModelId: String = "gemini-2.5-flash",
+    val geminiModelId: String = "gemini-3.8-flash",
+    val geminiKeyVerified: Boolean = false,
+    val detectedGeminiModels: String = "",
+    val geminiTtsModelId: String = "gemini-2.5-flash-preview-tts",
     val customInstructions: String = "",
     val onboardingCompleted: Boolean = false,
     val permissionsSetupCompleted: Boolean = false,
@@ -264,6 +267,9 @@ class SettingsManager(private val context: Context) {
         val ELEVEN_MODEL = stringPreferencesKey("elevenlabs_model_id")
         val GEMINI_VOICE_NAME = stringPreferencesKey("selected_gemini_voice_name")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
+        val GEMINI_KEY_VERIFIED = booleanPreferencesKey("gemini_key_verified")
+        val GEMINI_DETECTED_MODELS = stringPreferencesKey("gemini_detected_models")
+        val GEMINI_TTS_MODEL = stringPreferencesKey("gemini_tts_model_id")
         val CUSTOM_INSTRUCTIONS = stringPreferencesKey("custom_instructions")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         val PERMISSIONS_SETUP_DONE = booleanPreferencesKey("permissions_setup_completed")
@@ -374,6 +380,9 @@ class SettingsManager(private val context: Context) {
             elevenLabsModelId = prefs[Keys.ELEVEN_MODEL] ?: d.elevenLabsModelId,
             selectedGeminiVoiceName = prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName,
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
+            geminiKeyVerified = prefs[Keys.GEMINI_KEY_VERIFIED] ?: false,
+            detectedGeminiModels = prefs[Keys.GEMINI_DETECTED_MODELS] ?: "",
+            geminiTtsModelId = prefs[Keys.GEMINI_TTS_MODEL] ?: d.geminiTtsModelId,
             customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
             permissionsSetupCompleted = prefs[Keys.PERMISSIONS_SETUP_DONE] ?: false,
@@ -498,7 +507,30 @@ class SettingsManager(private val context: Context) {
     suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
     suspend fun updateElevenLabsModelId(modelId: String) = editString(Keys.ELEVEN_MODEL, modelId.trim().ifEmpty { "eleven_v3" })
     suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, name.trim().ifEmpty { "Aoede" })
-    suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().ifEmpty { "gemini-2.5-flash" })
+    suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().removePrefix("models/").ifEmpty { "gemini-3.8-flash" })
+    suspend fun saveVerifiedGeminiSession(
+        apiKey: String,
+        activeModelId: String,
+        ttsModelId: String,
+        serializedModels: String
+    ) {
+        context.jarvisDataStore.edit {
+            it[Keys.CUSTOM_GEMINI_KEY] = apiKey.trim()
+            it[Keys.GEMINI_KEY_VERIFIED] = true
+            it[Keys.GEMINI_MODEL] = activeModelId.trim().removePrefix("models/").ifEmpty { "gemini-3.8-flash" }
+            it[Keys.GEMINI_TTS_MODEL] = ttsModelId.trim().removePrefix("models/").ifEmpty { "gemini-2.5-flash-preview-tts" }
+            it[Keys.GEMINI_DETECTED_MODELS] = serializedModels
+        }
+    }
+    suspend fun clearGeminiVerification(clearKey: Boolean = false) {
+        context.jarvisDataStore.edit {
+            it[Keys.GEMINI_KEY_VERIFIED] = false
+            if (clearKey) {
+                it[Keys.CUSTOM_GEMINI_KEY] = ""
+                it[Keys.GEMINI_DETECTED_MODELS] = ""
+            }
+        }
+    }
     suspend fun updateCustomInstructions(text: String) = editString(Keys.CUSTOM_INSTRUCTIONS, text.trim().take(600))
     suspend fun setOnboardingCompleted(done: Boolean) = editBool(Keys.ONBOARDING_DONE, done)
     suspend fun setPermissionsSetupCompleted(done: Boolean) = editBool(Keys.PERMISSIONS_SETUP_DONE, done)
