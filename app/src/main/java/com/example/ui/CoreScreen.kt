@@ -229,9 +229,10 @@ fun CoreScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val s = LocalAppStrings.current
                     val subtitle = buildString {
                         append(settings.languageMode.label)
-                        if (thinkHarder) append(" • Think harder")
+                        if (thinkHarder) append(" • ${s.thinkHarder}")
                     }
                     Text(
                         text = subtitle,
@@ -241,6 +242,7 @@ fun CoreScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val sBadges = LocalAppStrings.current
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -254,13 +256,13 @@ fun CoreScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         StatusBadge(
-                            label = if (foregroundServiceRunning) "BG MIC" else "BG OFF",
+                            label = if (foregroundServiceRunning) sBadges.bgMicOn else sBadges.bgMicOff,
                             color = if (foregroundServiceRunning) StatusEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     StatusBadge(
                         label = when {
-                            handsFreeActive && phase == AssistantPhase.IDLE -> "MIC ON"
+                            handsFreeActive && phase == AssistantPhase.IDLE -> sBadges.micOn
                             else -> phaseLabel(phase)
                         },
                         color = if (handsFreeActive && phase == AssistantPhase.IDLE) StatusEmerald else phaseAccentColor(phase)
@@ -293,13 +295,14 @@ fun CoreScreen(
                             .height(22.dp)
                     )
                 }
+                val sLive = LocalAppStrings.current
                 val liveLine = when {
                     partialTranscript.isNotBlank() -> partialTranscript
                     phase == AssistantPhase.THINKING -> statusLine
                     phase == AssistantPhase.EXECUTING -> statusLine
                     phase == AssistantPhase.ERROR -> statusLine
-                    handsFreeActive && phase == AssistantPhase.IDLE -> "Hands-free ON • Tap orb to stop"
-                    handsFreeActive && phase == AssistantPhase.LISTENING -> "Listening…"
+                    handsFreeActive && phase == AssistantPhase.IDLE -> sLive.homeHandsFreeOn
+                    handsFreeActive && phase == AssistantPhase.LISTENING -> sLive.listeningNow
                     else -> ""
                 }
                 if (liveLine.isNotBlank() && !liveLine.equals("Completed", ignoreCase = true)) {

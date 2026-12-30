@@ -75,6 +75,7 @@ fun MissingApiKeyWarningDialog(
     onOpenApiKey: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -87,13 +88,13 @@ fun MissingApiKeyWarningDialog(
         },
         title = {
             Text(
-                text = "API Key Required",
+                text = s.apiKeyRequiredTitle,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
             Text(
-                text = message,
+                text = if (message.startsWith("Paste your Gemini API key", ignoreCase = true)) s.apiKeyMissingWarning else message,
                 style = MaterialTheme.typography.bodyMedium
             )
         },
@@ -107,7 +108,7 @@ fun MissingApiKeyWarningDialog(
             ) {
                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Open API Key")
+                Text(s.openApiKey)
             }
         },
         dismissButton = {
@@ -115,7 +116,7 @@ fun MissingApiKeyWarningDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel")
+                Text(s.cancel)
             }
         }
     )
@@ -129,6 +130,7 @@ fun SelectVoiceDialog(
     onOpenVoicePack: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -140,7 +142,7 @@ fun SelectVoiceDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Select Voice",
+                    text = s.selectVoiceTitle,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
@@ -178,12 +180,12 @@ fun SelectVoiceDialog(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Gemini voice",
+                                text = s.geminiVoiceLabel,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = if (isGemini) ElectricCyan else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Fastest • ${settings.selectedGeminiVoiceName}",
+                                text = "${s.geminiVoiceFastest} • ${settings.selectedGeminiVoiceName}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -227,18 +229,18 @@ fun SelectVoiceDialog(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "ElevenLabs voice",
+                                text = s.elevenLabsVoiceLabel,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = if (isEleven) NeonViolet else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (settings.elevenLabsApiKey.isNotBlank()) "Connected • ${settings.elevenLabsModelId}" else "Add key in Voice Pack",
+                                text = if (settings.elevenLabsApiKey.isNotBlank()) "${s.verified} • ${settings.elevenLabsModelId}" else s.addKeyInVoicePack,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         if (isEleven) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = NeonViolet)
+                            Icon(Icons.Rounded.Check, contentDescription = s.active, tint = NeonViolet)
                         }
                     }
                 }
@@ -251,7 +253,7 @@ fun SelectVoiceDialog(
                         onDismiss()
                         onOpenVoicePack()
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Voice Pack Settings")
+                        Text(s.voicePackSettings)
                     }
                 }
             }
@@ -281,6 +283,7 @@ fun SelectModelDialog(
     val accents = listOf(ElectricCyan, NeonViolet, StatusEmerald)
     val icons = listOf(Icons.Rounded.Bolt, Icons.Rounded.GraphicEq, Icons.Rounded.Psychology)
 
+    val s = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -294,12 +297,12 @@ fun SelectModelDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Select Model",
+                    text = s.selectModelTitle,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
                 Text(
-                    text = if (detectedModelsSerialized.isNotBlank()) "Auto-detected from your API key:" else "Connect an API key to auto-detect all models.",
+                    text = if (detectedModelsSerialized.isNotBlank()) s.autoDetectedModelsHint else s.connectKeyForModelsHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -350,7 +353,7 @@ fun SelectModelDialog(
                             }
                             if (active) {
                                 Text(
-                                    text = "ACTIVE",
+                                    text = s.active,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = accent
                                 )
@@ -370,10 +373,11 @@ fun ChooseCharacterDialog(
     onSelectBackground: (CharacterBackground) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val options = listOf(
-        Triple("Tasfia Main", CharacterAvatar.MAIN_HERO, R.drawable.taspiya_home_hero),
-        Triple("Wave Portrait", CharacterAvatar.WAVE_PORTRAIT, R.drawable.tasfia_avatar_wave),
-        Triple("Chibi Doll", CharacterAvatar.CHIBI_DOLL, R.drawable.tasfia_pose_chibi)
+        Triple(s.charMain, CharacterAvatar.MAIN_HERO, R.drawable.taspiya_home_hero),
+        Triple(s.charWave, CharacterAvatar.WAVE_PORTRAIT, R.drawable.tasfia_avatar_wave),
+        Triple(s.charChibi, CharacterAvatar.CHIBI_DOLL, R.drawable.tasfia_pose_chibi)
     )
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -388,7 +392,7 @@ fun ChooseCharacterDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Choose your character",
+                    text = s.chooseCharacterTitle,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
@@ -429,7 +433,7 @@ fun ChooseCharacterDialog(
                     }
                 }
                 Text(
-                    text = "Room Background",
+                    text = s.roomBackground,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -463,7 +467,7 @@ fun ChooseCharacterDialog(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Done")
+                    Text(s.done)
                 }
             }
         }
@@ -481,6 +485,7 @@ fun VoicePackScreen(
     onOpenApiKey: () -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
     var elevenVoiceId by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
     var elevenModel by remember(settings.elevenLabsModelId) { mutableStateOf(settings.elevenLabsModelId) }
@@ -494,8 +499,8 @@ fun VoicePackScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "Voice Pack",
-            subtitle = "Choose Tasfia's live voice, pitch & engine",
+            title = s.voicePackTitle,
+            subtitle = s.voicePackSubtitle,
             onBack = onBack,
             testTagPrefix = "voice_pack"
         )
@@ -505,13 +510,13 @@ fun VoicePackScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = StatusAmber)
                     Text(
-                        text = "Paste your Gemini API key first (menu > API Key).",
+                        text = s.apiKeyMissingWarning,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = StatusAmber,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onOpenApiKey, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Add Key")
+                        Text(s.addKey)
                     }
                 }
             }
@@ -519,7 +524,7 @@ fun VoicePackScreen(
 
         // Engine selector
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Voice Engine", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
+            Text(s.voiceEngine, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(VoiceProviderMode.GEMINI_VOICE, VoiceProviderMode.ELEVENLABS).forEach { mode ->
@@ -536,7 +541,7 @@ fun VoicePackScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
                             Text(
-                                text = mode.label,
+                                text = if (mode == VoiceProviderMode.GEMINI_VOICE) s.geminiVoiceLabel else s.elevenLabsVoiceLabel,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = if (active) ElectricCyan else MaterialTheme.colorScheme.onSurface
                             )
@@ -551,14 +556,14 @@ fun VoicePackScreen(
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Test Active Voice")
+                Text(s.testActiveVoice)
             }
         }
 
         // Pitch slider with Lower / Reset / Higher
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Voice Pitch", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text(s.voicePitch, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                 Text("${"%.2f".format(settings.ttsPitch)}x", color = ElectricCyan, style = MaterialTheme.typography.labelLarge)
             }
             Slider(
@@ -570,15 +575,15 @@ fun VoicePackScreen(
                 OutlinedButton(
                     onClick = { onUpdatePitch((settings.ttsPitch - 0.1f).coerceAtLeast(0.7f)) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Lower") }
+                ) { Text(s.lower) }
                 OutlinedButton(
                     onClick = { onUpdatePitch(1.0f) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Reset") }
+                ) { Text(s.reset) }
                 OutlinedButton(
                     onClick = { onUpdatePitch((settings.ttsPitch + 0.1f).coerceAtMost(1.4f)) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Higher") }
+                ) { Text(s.higher) }
             }
         }
 
@@ -586,7 +591,7 @@ fun VoicePackScreen(
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
-                Text("Gemini Voices", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
+                Text(s.geminiVoicesFemale, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
             }
             Spacer(Modifier.height(6.dp))
             GEMINI_PREBUILT_VOICES.forEach { (voiceName, desc) ->
@@ -605,19 +610,19 @@ fun VoicePackScreen(
                         Text(voiceName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (active) StatusBadge("ACTIVE", StatusEmerald)
+                    if (active) StatusBadge(s.active, StatusEmerald)
                 }
             }
         }
 
         // ElevenLabs Settings
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("ElevenLabs Voice Settings", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = NeonViolet)
+            Text(s.elevenLabsSettingsTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = NeonViolet)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = elevenKey,
                 onValueChange = { elevenKey = it },
-                label = { Text("ElevenLabs API Key") },
+                label = { Text(s.elevenLabsKeyHint) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -626,7 +631,7 @@ fun VoicePackScreen(
             OutlinedTextField(
                 value = elevenVoiceId,
                 onValueChange = { elevenVoiceId = it },
-                label = { Text("Voice ID (e.g., EXAVITQu4vr4xnSDxMaL)") },
+                label = { Text(s.voiceIdHint) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -634,7 +639,7 @@ fun VoicePackScreen(
             OutlinedTextField(
                 value = elevenModel,
                 onValueChange = { elevenModel = it },
-                label = { Text("Model ID (default: eleven_v3)") },
+                label = { Text(s.modelIdHint) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -643,7 +648,7 @@ fun VoicePackScreen(
                 onClick = { onSaveElevenLabs(elevenKey, elevenVoiceId, elevenModel) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                Text("Save ElevenLabs Config")
+                Text(s.saveElevenLabsConfig)
             }
         }
 

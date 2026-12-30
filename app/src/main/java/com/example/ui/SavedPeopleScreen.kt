@@ -81,6 +81,7 @@ fun SavedPeopleScreen(
     onDeletePerson: (Long) -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var showAddDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -90,8 +91,8 @@ fun SavedPeopleScreen(
             .padding(horizontal = 16.dp)
     ) {
         ScreenTopHeader(
-            title = "Saved People",
-            subtitle = "Contacts Tasfia finds first",
+            title = s.savedPeopleTitle,
+            subtitle = s.savedPeopleSubtitle,
             onBack = onBack,
             testTagPrefix = "saved_people"
         )
@@ -105,7 +106,7 @@ fun SavedPeopleScreen(
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Add a person")
+            Text(s.addPerson)
         }
 
         Spacer(Modifier.height(12.dp))
@@ -126,11 +127,11 @@ fun SavedPeopleScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "No saved people yet",
+                            text = s.noSavedPeopleTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Add close friends or family with SMS, WhatsApp, Telegram, Messenger, or Instagram handles so Tasfia finds them instantly.",
+                            text = s.noSavedPeopleSub,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -231,6 +232,7 @@ private fun AddSavedPersonDialog(
     }
     val channel = CONTACT_CHANNELS[selectedChannel]
 
+    val s = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -242,25 +244,25 @@ private fun AddSavedPersonDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Add a person",
+                    text = s.addPerson,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name (the way you say it)") },
+                    label = { Text(s.personNameHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("person_name_input")
                 )
                 OutlinedTextField(
                     value = aliases,
                     onValueChange = { aliases = it },
-                    label = { Text("Also called (separated by commas)") },
+                    label = { Text(s.personAliasesHint) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Tap an app, then write the number or username for it:",
+                    text = s.tapAppThenWrite,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -336,13 +338,13 @@ private fun AddSavedPersonDialog(
                         enabled = name.isNotBlank(),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_person_btn")
                     ) {
-                        Text("Save")
+                        Text(s.save)
                     }
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
-                        Text("Cancel")
+                        Text(s.cancel)
                     }
                 }
             }

@@ -64,6 +64,7 @@ fun RemindersScreen(
     onDelete: (Long) -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var title by remember { mutableStateOf("") }
     var timeText by remember { mutableStateOf("") }
     val quickChips = listOf(
@@ -80,8 +81,8 @@ fun RemindersScreen(
     ) {
         item {
             ScreenTopHeader(
-                title = "Reminders",
-                subtitle = "${reminders.count { !it.isDone }} pending tasks",
+                title = s.remindersTitle,
+                subtitle = "${reminders.count { !it.isDone }} ${s.pendingTasksSuffix}",
                 onBack = onBack,
                 testTagPrefix = "reminders"
             )
@@ -91,13 +92,13 @@ fun RemindersScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = com.example.ui.theme.StatusAmber.copy(alpha = 0.7f)) {
                     Text(
-                        "Notifications are turned off. Allow notifications so Tasfia can alert you on time.",
+                        s.notificationsOffDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = com.example.ui.theme.StatusAmber
                     )
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = onAllowNotifications, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Allow notifications")
+                        Text(s.allowNotifications)
                     }
                 }
             }
@@ -108,7 +109,7 @@ fun RemindersScreen(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Reminder title") },
+                    label = { Text(s.reminderTitleHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("reminder_title_input")
                 )
@@ -117,7 +118,7 @@ fun RemindersScreen(
                     OutlinedTextField(
                         value = timeText,
                         onValueChange = { timeText = it },
-                        label = { Text("When (e.g., 8:30 PM)") },
+                        label = { Text(s.reminderWhenHint) },
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("reminder_time_input")
                     )
@@ -135,7 +136,7 @@ fun RemindersScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Quick Add", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(s.quickAdd, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     quickChips.take(3).forEach { chip ->
@@ -173,13 +174,13 @@ fun RemindersScreen(
 
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Daily Routine (দৈনিক রুটিন)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                Text(s.dailyRoutineTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(6.dp))
                 listOf(
-                    Triple("breakfast", "Morning Breakfast • 8:00 AM", breakfastEnabled),
-                    Triple("lunch", "Lunch • 2:00 PM", lunchEnabled),
-                    Triple("dinner", "Dinner • 8:00 PM", dinnerEnabled),
-                    Triple("late_night", "Late Night • 12:00 AM", lateNightEnabled)
+                    Triple("breakfast", s.routineBreakfast, breakfastEnabled),
+                    Triple("lunch", s.routineLunch, lunchEnabled),
+                    Triple("dinner", s.routineDinner, dinnerEnabled),
+                    Triple("late_night", s.routineLateNight, lateNightEnabled)
                 ).forEach { (slot, label, checked) ->
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -202,7 +203,7 @@ fun RemindersScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(
-                            "No reminders yet. Add one above or turn on a Daily Routine.",
+                            s.noRemindersDesc,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

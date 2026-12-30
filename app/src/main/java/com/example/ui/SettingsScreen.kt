@@ -90,6 +90,7 @@ fun SettingsScreen(
     onOpenSettingsSection: (String) -> Unit,
     onClearAllMemories: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     var nameDraft by remember(settings.assistantName) { mutableStateOf(settings.assistantName) }
     var wakeDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
@@ -104,9 +105,9 @@ fun SettingsScreen(
     ) {
         item {
             Column {
-                Text("SETTINGS & SECURITY", style = MaterialTheme.typography.headlineMedium)
+                Text(s.settingsSecurityTitle, style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Customize identity, wake word, voice, and Android authorizations",
+                    s.settingsSecuritySubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -128,19 +129,19 @@ fun SettingsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Key, contentDescription = null, tint = if (hasKey) StatusEmerald else StatusAmber, modifier = Modifier.size(18.dp))
-                        Text("GEMINI API KEY MODE", style = MaterialTheme.typography.labelMedium, color = if (hasKey) StatusEmerald else StatusAmber)
+                        Text(s.geminiKeyModeTitle, style = MaterialTheme.typography.labelMedium, color = if (hasKey) StatusEmerald else StatusAmber)
                     }
                     StatusBadge(
-                        label = if (hasKey) "VERIFIED" else "KEY REQUIRED",
+                        label = if (hasKey) s.verified else s.keyNeeded,
                         color = if (hasKey) StatusEmerald else StatusAmber
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (hasKey) {
-                        "Verified direct Gemini connection (${settings.geminiModelId}). Voice, Chat, and Camera Vision are ready."
+                        "${s.apiKeyVerifiedDescPrefix} ${settings.geminiModelId}"
                     } else {
-                        "Paste a valid Gemini API key first (menu > API Key). Voice, Chat, and Vision stay locked until verified."
+                        s.apiKeyMissingWarning
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
@@ -151,12 +152,12 @@ fun SettingsScreen(
         // Identity & Wake Word
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text("ASSISTANT IDENTITY & WAKE WORD", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                Text(s.assistantIdentityTitle, style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
-                    label = { Text("Assistant Name") },
+                    label = { Text(s.assistantNameHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("assistant_name_input")
                 )
@@ -164,7 +165,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = wakeDraft,
                     onValueChange = { wakeDraft = it },
-                    label = { Text("Custom Wake Word") },
+                    label = { Text(s.customWakeWordHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("wake_word_input")
                 )
@@ -172,7 +173,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = personalityDraft,
                     onValueChange = { personalityDraft = it },
-                    label = { Text("Personality Instructions") },
+                    label = { Text(s.personalityInstructionsHint) },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )

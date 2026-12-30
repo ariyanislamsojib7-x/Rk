@@ -227,6 +227,7 @@ fun VoiceAssistantScreen(
     onTestVoice: () -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val livePose = resolveLivePose(settings.characterPoseIndex, phase, handsFreeActive, false)
     val accent = if (handsFreeActive) StatusEmerald else MaterialTheme.colorScheme.primary
 
@@ -245,7 +246,7 @@ fun VoiceAssistantScreen(
         )
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             ScreenTopHeader(
-                title = "Voice Studio",
+                title = s.voiceStudioTitle,
                 subtitle = "${settings.voiceProvider.label} • $activeVoiceLabel",
                 onBack = onBack,
                 testTagPrefix = "voice_studio"
@@ -266,9 +267,9 @@ fun VoiceAssistantScreen(
                     Text(
                         text = when {
                             partialTranscript.isNotBlank() -> partialTranscript
-                            isSpeaking -> "${settings.assistantName} is speaking…"
-                            handsFreeActive -> "Listening… Say \"${settings.sleepWord}\" to pause"
-                            else -> "Tap the mic or say \"${settings.wakeWord}\""
+                            isSpeaking -> "${settings.assistantName} ${s.voiceSpeakingSuffix}"
+                            handsFreeActive -> "${s.voiceListeningHintPrefix} \"${settings.sleepWord}\""
+                            else -> "${s.voiceTapMicHintPrefix} \"${settings.wakeWord}\""
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White,
@@ -287,7 +288,7 @@ fun VoiceAssistantScreen(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Test Voice")
+                        Text(s.testVoice)
                     }
 
                     Box(
@@ -316,7 +317,7 @@ fun VoiceAssistantScreen(
                         onClick = onStopSpeech,
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Stop")
+                        Text(s.stop)
                     }
                 }
             }

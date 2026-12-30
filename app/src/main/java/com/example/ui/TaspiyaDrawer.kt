@@ -118,6 +118,7 @@ fun TaspiyaDrawerContent(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val s = LocalAppStrings.current
 
     ModalDrawerSheet(
         modifier = Modifier.width(316.dp),
@@ -167,7 +168,7 @@ fun TaspiyaDrawerContent(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "YOUR AI COMPANION",
+                            text = s.drawerSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -179,7 +180,7 @@ fun TaspiyaDrawerContent(
                             border = BorderStroke(1.dp, if (isOnline) Color(0xFF10B981) else Color(0xFFF59E0B))
                         ) {
                             Text(
-                                text = if (isOnline) "● ONLINE • ${settings.geminiModelId.take(16)}" else "● OFFLINE • API KEY",
+                                text = if (isOnline) "● ${s.online} • ${settings.geminiModelId.take(16)}" else s.drawerOfflinePill,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (isOnline) Color(0xFF34D399) else Color(0xFFFBBF24),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -193,113 +194,113 @@ fun TaspiyaDrawerContent(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DrawerSection("ACCOUNT") {
-                    DrawerItem(Icons.Rounded.Person, Color(0xFF7C3AED), "Profile", currentScreen == TaspiyaScreen.PROFILE) {
+                DrawerSection(s.sectionAccount) {
+                    DrawerItem(Icons.Rounded.Person, Color(0xFF7C3AED), s.itemProfile, currentScreen == TaspiyaScreen.PROFILE, tagKey = "profile") {
                         onNavigate(TaspiyaScreen.PROFILE)
                     }
-                    DrawerItem(Icons.Rounded.Group, Color(0xFF8B5CF6), "Saved People", currentScreen == TaspiyaScreen.SAVED_PEOPLE) {
+                    DrawerItem(Icons.Rounded.Group, Color(0xFF8B5CF6), s.itemSavedPeople, currentScreen == TaspiyaScreen.SAVED_PEOPLE, tagKey = "saved_people") {
                         onNavigate(TaspiyaScreen.SAVED_PEOPLE)
                     }
-                    DrawerItem(Icons.Rounded.Group, Color(0xFF6366F1), "Conversation & Memory", currentScreen == TaspiyaScreen.HISTORY) {
+                    DrawerItem(Icons.Rounded.Group, Color(0xFF6366F1), s.itemConversationMemory, currentScreen == TaspiyaScreen.HISTORY, tagKey = "conversation_memory") {
                         onNavigate(TaspiyaScreen.HISTORY)
                     }
                 }
 
-                DrawerSection("ASSISTANT") {
-                    DrawerItem(Icons.Rounded.Home, Color(0xFF38BDF8), "Companion Home", currentScreen == TaspiyaScreen.HOME) {
+                DrawerSection(s.sectionAssistant) {
+                    DrawerItem(Icons.Rounded.Home, Color(0xFF38BDF8), s.itemCompanionHome, currentScreen == TaspiyaScreen.HOME, tagKey = "companion_home") {
                         onNavigate(TaspiyaScreen.HOME)
                     }
-                    DrawerItem(Icons.Rounded.Apps, Color(0xFF06B6D4), "All-in-One Hub (Search)", currentScreen == TaspiyaScreen.FEATURE_HUB) {
+                    DrawerItem(Icons.Rounded.Apps, Color(0xFF06B6D4), s.itemAllInOneHub, currentScreen == TaspiyaScreen.FEATURE_HUB, tagKey = "all_in_one_hub_search_") {
                         onNavigate(TaspiyaScreen.FEATURE_HUB)
                     }
-                    DrawerItem(Icons.AutoMirrored.Rounded.Chat, Color(0xFF0EA5E9), "Chat", currentScreen == TaspiyaScreen.CHAT) {
+                    DrawerItem(Icons.AutoMirrored.Rounded.Chat, Color(0xFF0EA5E9), s.itemChat, currentScreen == TaspiyaScreen.CHAT, tagKey = "chat") {
                         onNavigate(TaspiyaScreen.CHAT)
                     }
-                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFFA855F7), "Voice Studio", currentScreen == TaspiyaScreen.VOICE_STUDIO) {
+                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFFA855F7), s.itemVoiceStudio, currentScreen == TaspiyaScreen.VOICE_STUDIO, tagKey = "voice_studio") {
                         onNavigate(TaspiyaScreen.VOICE_STUDIO)
                     }
-                    DrawerItem(Icons.Rounded.Person, Color(0xFFF472B6), "Choose your character", currentScreen == TaspiyaScreen.CHARACTER_CUSTOMIZE) {
+                    DrawerItem(Icons.Rounded.Person, Color(0xFFF472B6), s.itemChooseCharacter, currentScreen == TaspiyaScreen.CHARACTER_CUSTOMIZE, tagKey = "choose_your_character") {
                         onOpenChooseCharacter()
                     }
-                    DrawerItem(Icons.Rounded.Person, Color(0xFFEC4899), "Character Studio (8 Poses)", currentScreen == TaspiyaScreen.CHARACTER_CUSTOMIZE) {
+                    DrawerItem(Icons.Rounded.Person, Color(0xFFEC4899), s.itemCharacterStudio, currentScreen == TaspiyaScreen.CHARACTER_CUSTOMIZE, tagKey = "character_studio") {
                         onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE)
                     }
-                    DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), "Camera Vision (Live AI)", currentScreen == TaspiyaScreen.CAMERA_VISION) {
+                    DrawerItem(Icons.Rounded.CameraAlt, Color(0xFF6366F1), s.itemCameraVision, currentScreen == TaspiyaScreen.CAMERA_VISION, tagKey = "camera_vision") {
                         onNavigate(TaspiyaScreen.CAMERA_VISION)
                     }
-                    DrawerItem(Icons.Rounded.QrCodeScanner, Color(0xFF06B6D4), "QR & Document PDF Studio", currentScreen == TaspiyaScreen.QR_STUDIO) {
+                    DrawerItem(Icons.Rounded.QrCodeScanner, Color(0xFF06B6D4), s.itemQrStudio, currentScreen == TaspiyaScreen.QR_STUDIO, tagKey = "qr_studio") {
                         onNavigate(TaspiyaScreen.QR_STUDIO)
                     }
-                    DrawerItem(Icons.Rounded.Shield, Color(0xFFF59E0B), "Ethical Security Lab", currentScreen == TaspiyaScreen.SECURITY_LAB) {
+                    DrawerItem(Icons.Rounded.Shield, Color(0xFFF59E0B), s.itemSecurityLab, currentScreen == TaspiyaScreen.SECURITY_LAB, tagKey = "security_lab") {
                         onNavigate(TaspiyaScreen.SECURITY_LAB)
                     }
-                    DrawerItem(Icons.Rounded.Build, Color(0xFF38BDF8), "Power Utilities (Speed/Loans)", currentScreen == TaspiyaScreen.UTILITIES_HUB) {
+                    DrawerItem(Icons.Rounded.Build, Color(0xFF38BDF8), s.itemPowerUtilities, currentScreen == TaspiyaScreen.UTILITIES_HUB, tagKey = "power_utilities") {
                         onNavigate(TaspiyaScreen.UTILITIES_HUB)
                     }
-                    DrawerItem(Icons.Rounded.Schedule, Color(0xFFEAB308), "Scheduler & WhatsApp Hub", currentScreen == TaspiyaScreen.MSG_SCHEDULER_HUB) {
+                    DrawerItem(Icons.Rounded.Schedule, Color(0xFFEAB308), s.itemSchedulerHub, currentScreen == TaspiyaScreen.MSG_SCHEDULER_HUB, tagKey = "scheduler_hub") {
                         onNavigate(TaspiyaScreen.MSG_SCHEDULER_HUB)
                     }
-                    DrawerItem(Icons.Rounded.Code, Color(0xFF10B981), "Code & Project Builder", currentScreen == TaspiyaScreen.BUILDER) {
+                    DrawerItem(Icons.Rounded.Code, Color(0xFF10B981), s.itemCodeBuilder, currentScreen == TaspiyaScreen.BUILDER, tagKey = "code_builder") {
                         onNavigate(TaspiyaScreen.BUILDER)
                     }
-                    DrawerItem(Icons.Rounded.Terminal, Color(0xFF14B8A6), "Termux & Shell Lab", currentScreen == TaspiyaScreen.TERMUX) {
+                    DrawerItem(Icons.Rounded.Terminal, Color(0xFF14B8A6), s.itemTermuxLab, currentScreen == TaspiyaScreen.TERMUX, tagKey = "termux_lab") {
                         onNavigate(TaspiyaScreen.TERMUX)
                     }
-                    DrawerItem(Icons.Rounded.Code, Color(0xFF38BDF8), "GitHub Connect & Push", currentScreen == TaspiyaScreen.GITHUB) {
+                    DrawerItem(Icons.Rounded.Code, Color(0xFF38BDF8), s.itemGithubConnect, currentScreen == TaspiyaScreen.GITHUB, tagKey = "github_connect") {
                         onNavigate(TaspiyaScreen.GITHUB)
                     }
-                    DrawerItem(Icons.Rounded.NotificationsActive, Color(0xFFF59E0B), "Reminders & Daily Routine", currentScreen == TaspiyaScreen.REMINDERS) {
+                    DrawerItem(Icons.Rounded.NotificationsActive, Color(0xFFF59E0B), s.itemRemindersRoutine, currentScreen == TaspiyaScreen.REMINDERS, tagKey = "reminders_routine") {
                         onNavigate(TaspiyaScreen.REMINDERS)
                     }
-                    DrawerItem(Icons.Rounded.AccountBalanceWallet, Color(0xFFEC4899), "Mess Expenses", currentScreen == TaspiyaScreen.EXPENSES) {
+                    DrawerItem(Icons.Rounded.AccountBalanceWallet, Color(0xFFEC4899), s.itemMessExpenses, currentScreen == TaspiyaScreen.EXPENSES, tagKey = "mess_expenses") {
                         onNavigate(TaspiyaScreen.EXPENSES)
                     }
                 }
 
-                DrawerSection("AI & VOICE") {
-                    DrawerItem(Icons.Rounded.Key, Color(0xFFF59E0B), "API Key", currentScreen == TaspiyaScreen.API_CONFIG) {
+                DrawerSection(s.sectionAiVoice) {
+                    DrawerItem(Icons.Rounded.Key, Color(0xFFF59E0B), s.itemApiKey, currentScreen == TaspiyaScreen.API_CONFIG, tagKey = "api_key") {
                         onNavigate(TaspiyaScreen.API_CONFIG)
                     }
-                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFF38BDF8), "Select Voice", false) {
+                    DrawerItem(Icons.Rounded.RecordVoiceOver, Color(0xFF38BDF8), s.itemSelectVoice, false, tagKey = "select_voice") {
                         onOpenSelectVoice()
                     }
-                    DrawerItem(Icons.Rounded.Bolt, Color(0xFFA855F7), "Select Model", false) {
+                    DrawerItem(Icons.Rounded.Bolt, Color(0xFFA855F7), s.itemSelectModel, false, tagKey = "select_model") {
                         onOpenSelectModel()
                     }
-                    DrawerItem(Icons.Rounded.AutoAwesome, Color(0xFF8B5CF6), "Voice Pack", currentScreen == TaspiyaScreen.VOICE_PACK) {
+                    DrawerItem(Icons.Rounded.AutoAwesome, Color(0xFF8B5CF6), s.itemVoicePack, currentScreen == TaspiyaScreen.VOICE_PACK, tagKey = "voice_pack") {
                         onNavigate(TaspiyaScreen.VOICE_PACK)
                     }
-                    DrawerItem(Icons.Rounded.Language, Color(0xFF06B6D4), "Language", currentScreen == TaspiyaScreen.LANGUAGE) {
+                    DrawerItem(Icons.Rounded.Language, Color(0xFF06B6D4), s.itemLanguage, currentScreen == TaspiyaScreen.LANGUAGE, tagKey = "language") {
                         onNavigate(TaspiyaScreen.LANGUAGE)
                     }
-                    DrawerItem(Icons.Rounded.Settings, Color(0xFF6366F1), "Preferences", currentScreen == TaspiyaScreen.PREFERENCES) {
+                    DrawerItem(Icons.Rounded.Settings, Color(0xFF6366F1), s.itemPreferences, currentScreen == TaspiyaScreen.PREFERENCES, tagKey = "preferences") {
                         onNavigate(TaspiyaScreen.PREFERENCES)
                     }
                 }
 
-                DrawerSection("APPEARANCE & SETTINGS") {
-                    DrawerItem(Icons.Rounded.Settings, Color(0xFF38BDF8), "All Settings (21 Sections)", currentScreen == TaspiyaScreen.SETTINGS_HUB) {
+                DrawerSection(s.sectionAppearance) {
+                    DrawerItem(Icons.Rounded.Settings, Color(0xFF38BDF8), s.itemAllSettings, currentScreen == TaspiyaScreen.SETTINGS_HUB, tagKey = "all_settings") {
                         onNavigate(TaspiyaScreen.SETTINGS_HUB)
                     }
-                    DrawerItem(Icons.Rounded.Palette, Color(0xFFF472B6), "Themes", currentScreen == TaspiyaScreen.THEMES) {
+                    DrawerItem(Icons.Rounded.Palette, Color(0xFFF472B6), s.itemThemes, currentScreen == TaspiyaScreen.THEMES, tagKey = "themes") {
                         onNavigate(TaspiyaScreen.THEMES)
                     }
-                    DrawerItem(Icons.Rounded.Settings, Color(0xFF64748B), "Phone Controls", currentScreen == TaspiyaScreen.TOOLS) {
+                    DrawerItem(Icons.Rounded.Settings, Color(0xFF64748B), s.itemPhoneControls, currentScreen == TaspiyaScreen.TOOLS, tagKey = "phone_controls") {
                         onNavigate(TaspiyaScreen.TOOLS)
                     }
-                    DrawerItem(Icons.Rounded.BatteryChargingFull, Color(0xFF22C55E), "Battery & Charger", currentScreen == TaspiyaScreen.BATTERY) {
+                    DrawerItem(Icons.Rounded.BatteryChargingFull, Color(0xFF22C55E), s.itemBatteryCharger, currentScreen == TaspiyaScreen.BATTERY, tagKey = "battery_charger") {
                         onNavigate(TaspiyaScreen.BATTERY)
                     }
-                    DrawerItem(Icons.Rounded.PhoneInTalk, Color(0xFF8B5CF6), "Messages & Calls", currentScreen == TaspiyaScreen.MESSAGES_CALLS) {
+                    DrawerItem(Icons.Rounded.PhoneInTalk, Color(0xFF8B5CF6), s.itemMessagesCalls, currentScreen == TaspiyaScreen.MESSAGES_CALLS, tagKey = "messages_calls") {
                         onNavigate(TaspiyaScreen.MESSAGES_CALLS)
                     }
                 }
 
-                DrawerSection("CONTROL & SECURITY") {
-                    DrawerItem(Icons.Rounded.Security, Color(0xFF06B6D4), "Permissions", currentScreen == TaspiyaScreen.PERMISSIONS) {
+                DrawerSection(s.sectionControlSecurity) {
+                    DrawerItem(Icons.Rounded.Security, Color(0xFF06B6D4), s.itemPermissions, currentScreen == TaspiyaScreen.PERMISSIONS, tagKey = "permissions") {
                         onNavigate(TaspiyaScreen.PERMISSIONS)
                     }
-                    DrawerItem(Icons.Rounded.Bolt, Color(0xFFEAB308), "Automation", currentScreen == TaspiyaScreen.AUTOMATION) {
+                    DrawerItem(Icons.Rounded.Bolt, Color(0xFFEAB308), s.itemAutomation, currentScreen == TaspiyaScreen.AUTOMATION, tagKey = "automation") {
                         onNavigate(TaspiyaScreen.AUTOMATION)
                     }
                 }
@@ -337,6 +338,7 @@ private fun DrawerItem(
     badgeColor: Color,
     label: String,
     selected: Boolean,
+    tagKey: String = label,
     onClick: () -> Unit
 ) {
     Row(
@@ -347,7 +349,7 @@ private fun DrawerItem(
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag("drawer_item_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
+            .testTag("drawer_item_${tagKey.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(

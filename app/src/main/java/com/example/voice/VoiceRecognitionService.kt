@@ -16,6 +16,7 @@ class VoiceRecognitionService(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
+    private var endOfSpeechWatchdog: Runnable? = null
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -49,12 +50,43 @@ class VoiceRecognitionService(private val context: Context) {
             _partialText.value = ""
             _isListening.value = true
 
+            var bestPartialText = ""
+            var deliveredResult = false
+
+            fun deliverFinalOnce(raw: String) {
+                if (deliveredResult) return
+                val cleaned = raw.trim()
+                if (cleaned.isEmpty()) return
+                deliveredResult = true
+                cancelWatchdog()
+                _isListening.value = false
+                _rmsLevel.value = 0f
+                _partialText.value = ""
+                onFinalResult(cleaned)
+            }
+
+            fun deliverErrorOnce(code: Int, msg: String) {
+                if (deliveredResult) return
+                deliveredResult = true
+                cancelWatchdog()
+                _isListening.value = false
+                _rmsLevel.value = 0f
+                _partialText.value = ""
+                if (onErrorCode != null) {
+                    onErrorCode(code, msg)
+                } else {
+                    onError(msg)
+                }
+            }
+
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     _isListening.value = true
                 }
 
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() {
+                    cancelWatchdog()
+                }
 
                 override fun onRmsChanged(rmsdB: Float) {
                     // Normalize roughly -2..10 dB to 0..1 for waveform animation
@@ -66,11 +98,27 @@ class VoiceRecognitionService(private val context: Context) {
 
                 override fun onEndOfSpeech() {
                     _rmsLevel.value = 0f
+                    // Safety watchdog: some OEM recognizers stall after onEndOfSpeech without calling onResults
+                    cancelWatchdog()
+                    val watchdog = Runnable {
+                        if (!deliveredResult && bestPartialText.length >= 2) {
+                            deliverFinalOnce(bestPartialText)
+                        }
+                    }
+                    endOfSpeechWatchdog = watchdog
+                    mainHandler.postDelayed(watchdog, 2400L)
                 }
 
                 override fun onError(error: Int) {
-                    _isListening.value = false
-                    _rmsLevel.value = 0f
+                    cancelWatchdog()
+                    val recoverablePartial = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                    if (recoverablePartial && bestPartialText.trim().length >= 2) {
+                        deliverFinalOnce(bestPartialText)
+                        return
+                    }
                     val msg = when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
                         SpeechRecognizer.ERROR_NO_MATCH -> "I didn't catch that. Please try again."
@@ -82,38 +130,43 @@ class VoiceRecognitionService(private val context: Context) {
                         SpeechRecognizer.ERROR_CLIENT -> "Speech client reset."
                         else -> "Voice recognition error ($error)."
                     }
-                    if (onErrorCode != null) {
-                        onErrorCode(error, msg)
-                    } else {
-                        onError(msg)
-                    }
+                    deliverErrorOnce(error, msg)
                 }
 
                 override fun onResults(results: Bundle?) {
-                    _isListening.value = false
-                    _rmsLevel.value = 0f
-                    val text = results
+                    cancelWatchdog()
+                    val recognized = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
+                        ?.firstOrNull { it.isNotBlank() }
                         ?.trim()
                         .orEmpty()
-                    _partialText.value = ""
-                    if (text.isNotEmpty()) {
-                        onFinalResult(text)
-                    } else if (onErrorCode != null) {
-                        onErrorCode(SpeechRecognizer.ERROR_NO_MATCH, "No speech detected.")
+                    // Prefer whichever captured more complete words (full final result vs accumulated partial)
+                    val chosen = when {
+                        recognized.isNotEmpty() && recognized.length >= bestPartialText.length -> recognized
+                        recognized.isNotEmpty() -> recognized
+                        bestPartialText.isNotBlank() -> bestPartialText
+                        else -> ""
+                    }
+                    if (chosen.isNotEmpty()) {
+                        deliverFinalOnce(chosen)
                     } else {
-                        onError("No speech detected.")
+                        deliverErrorOnce(SpeechRecognizer.ERROR_NO_MATCH, "No speech detected.")
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (deliveredResult) return
                     val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
+                        ?.firstOrNull { it.isNotBlank() }
+                        ?.trim()
                         .orEmpty()
-                    if (partial.isNotBlank()) {
-                        _partialText.value = partial
+                    if (partial.isNotEmpty()) {
+                        // Keep the fuller utterance so a short trailing flicker never truncates the user's sentence
+                        if (partial.length >= bestPartialText.length || !bestPartialText.startsWith(partial, ignoreCase = true)) {
+                            bestPartialText = partial
+                        }
+                        _partialText.value = bestPartialText
                     }
                 }
 
@@ -124,28 +177,27 @@ class VoiceRecognitionService(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 220L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 300L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 220L)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                // Full-sentence natural pause thresholds so Tasfia listens completely without cutting off mid-breath
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1150L)
             }
             runCatching {
                 recognizer.startListening(intent)
             }.onFailure { err ->
-                _isListening.value = false
                 val msg = err.localizedMessage ?: "Failed to start microphone listening."
-                if (onErrorCode != null) {
-                    onErrorCode(SpeechRecognizer.ERROR_CLIENT, msg)
-                } else {
-                    onError(msg)
-                }
+                deliverErrorOnce(SpeechRecognizer.ERROR_CLIENT, msg)
             }
         }
     }
 
     fun stopListening() {
         mainHandler.post {
+            cancelWatchdog()
             runCatching { speechRecognizer?.stopListening() }
             destroyRecognizerInternal()
             _isListening.value = false
@@ -156,6 +208,7 @@ class VoiceRecognitionService(private val context: Context) {
 
     fun release() {
         mainHandler.post {
+            cancelWatchdog()
             destroyRecognizerInternal()
             _isListening.value = false
             _rmsLevel.value = 0f
@@ -163,7 +216,13 @@ class VoiceRecognitionService(private val context: Context) {
         }
     }
 
+    private fun cancelWatchdog() {
+        endOfSpeechWatchdog?.let { mainHandler.removeCallbacks(it) }
+        endOfSpeechWatchdog = null
+    }
+
     private fun destroyRecognizerInternal() {
+        cancelWatchdog()
         runCatching {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()

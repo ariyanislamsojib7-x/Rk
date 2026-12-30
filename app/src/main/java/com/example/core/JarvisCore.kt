@@ -878,7 +878,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _lastError.value = null
 
         val s = settings.value
-        val localeTag = if (s.languageMode == LanguageMode.ENGLISH) "en-US" else "bn-BD"
+        val localeTag = when (s.languageMode) {
+            LanguageMode.BENGALI -> "bn-BD"
+            LanguageMode.ENGLISH -> "en-US"
+            LanguageMode.ARABIC -> "ar-SA"
+            LanguageMode.HINDI -> "hi-IN"
+            LanguageMode.NEPALI -> "ne-NP"
+            LanguageMode.AUTO -> "bn-BD"
+        }
         val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
             permissionManager.hasNotifications()
         if (canNotify) {
@@ -967,10 +974,17 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.AUTO -> "bn-BD"
         }
         _phase.value = AssistantPhase.LISTENING
-        _activeStatusLine.value = "Listening…"
+        _activeStatusLine.value = when (settings.value.languageMode) {
+            LanguageMode.BENGALI -> "মন দিয়ে শুনছি…"
+            LanguageMode.HINDI -> "सुन रही हूँ…"
+            LanguageMode.NEPALI -> "सुन्दै छु…"
+            LanguageMode.ARABIC -> "أستمع…"
+            else -> "Listening…"
+        }
         voiceService.startListening(
             languageTag = localeTag,
             onFinalResult = { spokenText ->
+                _activeStatusLine.value = spokenText
                 _phase.value = AssistantPhase.IDLE
                 submitCommand(spokenText)
             },
@@ -984,11 +998,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 } else if (_handsFreeActive.value || sessionContinuousActive) {
                     val backoffMs = when (code) {
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                        SpeechRecognizer.ERROR_CLIENT -> 600L
+                        SpeechRecognizer.ERROR_CLIENT -> 450L
                         SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 900L
-                        SpeechRecognizer.ERROR_AUDIO -> 500L
-                        else -> 80L
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 750L
+                        SpeechRecognizer.ERROR_AUDIO -> 400L
+                        else -> 60L
                     }
                     _phase.value = AssistantPhase.IDLE
                     _activeStatusLine.value = ""

@@ -113,6 +113,7 @@ fun CompanionHomeScreen(
     onToggleMic: () -> Unit,
     onSelectCity: (WeatherCityPreset) -> Unit
 ) {
+    val s = LocalAppStrings.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showCityDialog by remember { mutableStateOf(false) }
 
@@ -306,7 +307,7 @@ fun CompanionHomeScreen(
 
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    text = if (handsFreeActive) "Listening Hands-Free • Background ON" else "Your Voice, My World",
+                    text = if (handsFreeActive) s.homeSubtitleHandsFree else s.homeSubtitleIdle,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontFamily = if (handsFreeActive) FontFamily.Default else GreatVibesFamily,
                         fontSize = if (handsFreeActive) 13.sp else 24.sp,
@@ -443,7 +444,7 @@ fun CompanionHomeScreen(
                                         text = if (liveWeather != null) {
                                             "${liveWeather.condition} • ${liveWeather.country}"
                                         } else {
-                                            "Tap to search country"
+                                            s.homeTapSearchCountry
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(shadow = crispShadow),
                                         color = Color.White.copy(alpha = 0.90f),
@@ -571,10 +572,10 @@ fun CompanionHomeScreen(
 
                 Text(
                     text = when {
-                        phase == AssistantPhase.THINKING -> "Thinking…"
-                        phase == AssistantPhase.SPEAKING -> "Speaking…"
-                        handsFreeActive -> "Hands-free ON • Tap to stop"
-                        else -> "Tap to speak"
+                        phase == AssistantPhase.THINKING -> s.homeThinking
+                        phase == AssistantPhase.SPEAKING -> s.homeSpeaking
+                        handsFreeActive -> s.homeHandsFreeOn
+                        else -> s.homeTapToSpeak
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.SemiBold,
@@ -623,10 +624,11 @@ private fun GlobalWeatherPickerDialog(
         WeatherService.PRESET_CITIES
     }
 
+    val s = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("World Weather & Live Clock") },
+        title = { Text(s.worldWeatherTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (liveWeather != null) {
@@ -669,7 +671,7 @@ private fun GlobalWeatherPickerDialog(
                             searchResults = emptyList()
                         }
                     },
-                    label = { Text("Search any country or city…") },
+                    label = { Text(s.searchCityHint) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searching) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -717,7 +719,7 @@ private fun GlobalWeatherPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Close")
+                Text(s.close)
             }
         }
     )

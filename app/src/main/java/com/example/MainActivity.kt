@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,8 @@ import com.example.ui.CharacterShowcaseScreen
 import com.example.ui.ChooseCharacterDialog
 import com.example.ui.CompanionHomeScreen
 import com.example.ui.CoreScreen
+import com.example.ui.LocalAppStrings
+import com.example.ui.appStringsFor
 import com.example.ui.GitHubScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.InfoPolicyScreen
@@ -382,6 +385,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
         currentScreen = TaspiyaScreen.CAMERA_VISION
     }
 
+    val appStrings = appStringsFor(settings.languageMode)
+    CompositionLocalProvider(LocalAppStrings provides appStrings) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -500,7 +505,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.CHAT -> Column(modifier = Modifier.fillMaxSize()) {
                     CompactSubScreenBar(
-                        title = "${settings.assistantName} Chat",
+                        title = "${settings.assistantName} ${appStrings.chatSuffix}",
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onBackHome = { currentScreen = TaspiyaScreen.HOME },
                         testTagPrefix = "chat"
@@ -590,7 +595,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.HISTORY -> Column(modifier = Modifier.fillMaxSize()) {
                     CompactSubScreenBar(
-                        title = "History & Memory",
+                        title = appStrings.historyBarTitle,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onBackHome = { currentScreen = TaspiyaScreen.HOME },
                         testTagPrefix = "history"
@@ -617,7 +622,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.TOOLS -> Column(modifier = Modifier.fillMaxSize()) {
                     CompactSubScreenBar(
-                        title = "Device Controls",
+                        title = appStrings.deviceControlsBarTitle,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onBackHome = { currentScreen = TaspiyaScreen.HOME },
                         testTagPrefix = "tools"
@@ -782,7 +787,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.SETTINGS -> Column(modifier = Modifier.fillMaxSize()) {
                     CompactSubScreenBar(
-                        title = "Voice & Language",
+                        title = appStrings.voiceLanguageBarTitle,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onBackHome = { currentScreen = TaspiyaScreen.HOME },
                         testTagPrefix = "settings"
@@ -894,8 +899,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 )
 
                 TaspiyaScreen.PRIVACY -> InfoPolicyScreen(
-                    title = "Privacy & Security",
-                    subtitle = "Transparent permissions & local credential storage",
+                    title = appStrings.privacyTitle,
+                    subtitle = appStrings.privacySubtitle,
                     sections = listOf(
                         "No Secret Recording" to "TASFIA AI never secretly records audio. Background listening runs only when you enable it and displays a persistent Android foreground notification.",
                         "Zero Broad Storage Access" to "Photos, PDFs, ZIPs, and APKs are opened strictly through Android's official system pickers (Photo Picker & SAF).",
@@ -906,8 +911,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 )
 
                 TaspiyaScreen.LICENSE -> InfoPolicyScreen(
-                    title = "License Management",
-                    subtitle = "Third-party libraries & SDK notices",
+                    title = appStrings.licenseTitle,
+                    subtitle = appStrings.licenseSubtitle,
                     sections = listOf(
                         "AndroidX & Jetpack Compose" to "Licensed under the Apache License, Version 2.0.",
                         "CameraX & Room & DataStore" to "Licensed under the Apache License, Version 2.0.",
@@ -918,8 +923,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 )
 
                 TaspiyaScreen.ABOUT -> InfoPolicyScreen(
-                    title = "About & Diagnostics",
-                    subtitle = "TASFIA AI v6.0 • System Health",
+                    title = appStrings.aboutTitle,
+                    subtitle = appStrings.aboutSubtitle,
                     sections = listOf(
                         "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
                         "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
@@ -1041,6 +1046,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
             onDismiss = { showChooseCharacterDialog = false }
         )
     }
+    }
 }
 
 @Composable
@@ -1050,6 +1056,7 @@ private fun CompactSubScreenBar(
     onBackHome: () -> Unit,
     testTagPrefix: String
 ) {
+    val s = LocalAppStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1063,7 +1070,7 @@ private fun CompactSubScreenBar(
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Back to Home",
+                contentDescription = s.backToHome,
                 tint = MaterialTheme.colorScheme.onSurface
             )
         }
@@ -1080,7 +1087,7 @@ private fun CompactSubScreenBar(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Menu,
-                contentDescription = "Open menu",
+                contentDescription = s.openMenu,
                 tint = MaterialTheme.colorScheme.onSurface
             )
         }

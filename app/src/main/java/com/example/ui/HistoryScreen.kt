@@ -61,6 +61,7 @@ fun HistoryScreen(
     onEditMessage: (String) -> Unit = {},
     onSpeakMessage: (String, String) -> Unit = { _, _ -> }
 ) {
+    val s = LocalAppStrings.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -83,9 +84,9 @@ fun HistoryScreen(
                         notes.sumOf { it.title.length + it.body.length }
                     chars / 1024.0
                 }
-                Text("CONVERSATION & MEMORY", style = MaterialTheme.typography.headlineMedium)
+                Text(s.convMemoryHeading, style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Saved memory: ${"%.1f".format(memoryKb)} KB of 20 MB",
+                    "${s.savedMemoryUsagePrefix} ${"%.1f".format(memoryKb)} ${s.savedMemoryUsageSuffix}",
                     style = MaterialTheme.typography.labelSmall,
                     color = ElectricCyan
                 )
@@ -120,19 +121,19 @@ fun HistoryScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("History (${messages.size})") },
+                text = { Text("${s.tabHistory} (${messages.size})") },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Memory (${memories.size})") },
+                text = { Text("${s.tabMemory} (${memories.size})") },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("Notes (${notes.size})") },
+                text = { Text("${s.tabNotes} (${notes.size})") },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
         }
@@ -144,8 +145,8 @@ fun HistoryScreen(
                 if (messages.isEmpty()) {
                     EmptyVaultCard(
                         icon = Icons.Rounded.History,
-                        title = "No commands yet",
-                        subtitle = "Speak or type a command in the Core tab to build your history."
+                        title = s.noCommandsYet,
+                        subtitle = s.noCommandsSub
                     )
                 } else {
                     LazyColumn(
@@ -166,8 +167,8 @@ fun HistoryScreen(
                 if (memories.isEmpty()) {
                     EmptyVaultCard(
                         icon = Icons.Rounded.Psychology,
-                        title = "Memory vault is empty",
-                        subtitle = "Jarvis only saves preferences and contact aliases when you explicitly approve them."
+                        title = s.memoryVaultEmpty,
+                        subtitle = s.memoryVaultSub
                     )
                 } else {
                     LazyColumn(
@@ -201,8 +202,8 @@ fun HistoryScreen(
                 if (notes.isEmpty()) {
                     EmptyVaultCard(
                         icon = Icons.Rounded.NoteAlt,
-                        title = "No saved notes",
-                        subtitle = "Ask Jarvis to take a note or tap + to write one."
+                        title = s.noSavedNotes,
+                        subtitle = s.noSavedNotesSub
                     )
                 } else {
                     LazyColumn(
@@ -244,19 +245,19 @@ fun HistoryScreen(
         var fieldB by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text(if (selectedTab == 1) "Add Memory" else "New Note") },
+            title = { Text(if (selectedTab == 1) s.addMemory else s.newNote) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = fieldA,
                         onValueChange = { fieldA = it },
-                        label = { Text(if (selectedTab == 1) "Category" else "Title") },
+                        label = { Text(if (selectedTab == 1) s.categoryLabel else s.titleLabel) },
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = fieldB,
                         onValueChange = { fieldB = it },
-                        label = { Text(if (selectedTab == 1) "Preference / Alias" else "Note text") },
+                        label = { Text(if (selectedTab == 1) s.prefAliasLabel else s.noteTextLabel) },
                         minLines = 3
                     )
                 }
@@ -271,12 +272,12 @@ fun HistoryScreen(
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Save")
+                    Text(s.save)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Cancel")
+                    Text(s.cancel)
                 }
             }
         )

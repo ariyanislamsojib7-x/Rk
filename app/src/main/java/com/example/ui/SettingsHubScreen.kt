@@ -81,6 +81,7 @@ fun SettingsHubScreen(
     onNavigate: (TaspiyaScreen) -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -90,8 +91,8 @@ fun SettingsHubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "All Settings",
-            subtitle = "21 categories • TASFIA AI Control Center",
+            title = s.allSettingsTitle,
+            subtitle = s.allSettingsSubtitle,
             onBack = onBack,
             testTagPrefix = "settings_hub"
         )
@@ -100,7 +101,7 @@ fun SettingsHubScreen(
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Theme Appearance (Dark / Light)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text(s.themeAppearanceTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,27 +130,27 @@ fun SettingsHubScreen(
         }
 
         val items: List<Triple<String, String, Pair<ImageVector, () -> Unit>>> = listOf(
-            Triple("1. General Settings", "Assistant name, owner name & instructions", Icons.Rounded.Settings to { onNavigate(TaspiyaScreen.PROFILE) }),
-            Triple("2. AI Configuration", "Model: ${settings.geminiModelId}", Icons.Rounded.AutoAwesome to { onNavigate(TaspiyaScreen.API_CONFIG) }),
-            Triple("3. Gemini API Key", if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified • ${settings.geminiModelId}" else "Paste valid key to activate voice & AI", Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
-            Triple("4. ElevenLabs API", if (settings.elevenLabsApiKey.isNotBlank()) "Key configured" else "Optional neural voice key", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.API_CONFIG) }),
-            Triple("5. Voice Settings", "${settings.voiceProvider.label} • ${settings.voiceStyle.label}", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.SETTINGS) }),
-            Triple("6. Wake Word Settings", "\"${settings.wakeWord}\" / \"${settings.sleepWord}\"", Icons.Rounded.WifiTethering to { onNavigate(TaspiyaScreen.SETTINGS) }),
-            Triple("7. Character Settings", "8 poses, size, opacity & animation speed", Icons.Rounded.Face to { onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE) }),
-            Triple("8. Background Settings", settings.characterBackground.label, Icons.Rounded.Wallpaper to { onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE) }),
-            Triple("9. AI Memory", "Search, save & manage memories", Icons.Rounded.Memory to { onNavigate(TaspiyaScreen.HISTORY) }),
-            Triple("10. Camera Settings", "Live CameraX Vision & OCR", Icons.Rounded.CameraAlt to { onNavigate(TaspiyaScreen.CAMERA_VISION) }),
-            Triple("11. Phone Assistant", "Apps, routines, APK installer & controls", Icons.Rounded.PhoneAndroid to { onNavigate(TaspiyaScreen.TOOLS) }),
-            Triple("12. Notification Settings", if (notificationConnected) "Listener Connected" else "Enable Access", Icons.Rounded.NotificationsActive to { onNavigate(TaspiyaScreen.MESSAGES_CALLS) }),
-            Triple("13. Messaging Integration", "WhatsApp, Telegram, Messenger drafts", Icons.Rounded.NotificationsActive to { onNavigate(TaspiyaScreen.MESSAGES_CALLS) }),
-            Triple("14. Reminder Settings", "Tasks, alarms & voice reminders", Icons.Rounded.BatteryChargingFull to { onNavigate(TaspiyaScreen.REMINDERS) }),
-            Triple("15. Language Settings", settings.languageMode.label, Icons.Rounded.Language to { onNavigate(TaspiyaScreen.SETTINGS) }),
-            Triple("16. Appearance Settings", "Colors, Aurora / Midnight / Rose / Emerald", Icons.Rounded.Palette to { onNavigate(TaspiyaScreen.THEMES) }),
-            Triple("17. Privacy & Security", "Permissions, no secret recording policy", Icons.Rounded.Security to { onNavigate(TaspiyaScreen.PRIVACY) }),
-            Triple("18. Performance Settings", "Instant local routing: ${if (settings.instantVoiceMode) "ON" else "OFF"}", Icons.Rounded.Speed to { onNavigate(TaspiyaScreen.SETTINGS) }),
-            Triple("19. License Management", "Open-source & Android SDK notices", Icons.Rounded.VerifiedUser to { onNavigate(TaspiyaScreen.LICENSE) }),
-            Triple("20. About TASFIA AI", "Version 6.0 • Animated Companion", Icons.Rounded.Info to { onNavigate(TaspiyaScreen.ABOUT) }),
-            Triple("21. Application Diagnostics", "${telemetry.androidVersion} • ${if (accessibilityConnected) "A11y OK" else "A11y Off"}", Icons.Rounded.BugReport to { onNavigate(TaspiyaScreen.ABOUT) })
+            Triple(s.hub1Title, s.hub1Sub, Icons.Rounded.Settings to { onNavigate(TaspiyaScreen.PROFILE) }),
+            Triple(s.hub2Title, settings.geminiModelId, Icons.Rounded.AutoAwesome to { onNavigate(TaspiyaScreen.API_CONFIG) }),
+            Triple(s.hub3Title, if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "${s.verified} • ${settings.geminiModelId}" else s.keyNeeded, Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
+            Triple(s.hub4Title, if (settings.elevenLabsApiKey.isNotBlank()) s.verified else s.addKeyInVoicePack, Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.API_CONFIG) }),
+            Triple(s.hub5Title, "${settings.voiceProvider.label} • ${settings.selectedGeminiVoiceName}", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.SETTINGS) }),
+            Triple(s.hub6Title, "\"${settings.wakeWord}\" / \"${settings.sleepWord}\"", Icons.Rounded.WifiTethering to { onNavigate(TaspiyaScreen.SETTINGS) }),
+            Triple(s.hub7Title, s.hub7Sub, Icons.Rounded.Face to { onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE) }),
+            Triple(s.hub8Title, settings.characterBackground.label, Icons.Rounded.Wallpaper to { onNavigate(TaspiyaScreen.CHARACTER_CUSTOMIZE) }),
+            Triple(s.hub9Title, s.hub9Sub, Icons.Rounded.Memory to { onNavigate(TaspiyaScreen.HISTORY) }),
+            Triple(s.hub10Title, s.hub10Sub, Icons.Rounded.CameraAlt to { onNavigate(TaspiyaScreen.CAMERA_VISION) }),
+            Triple(s.hub11Title, s.hub11Sub, Icons.Rounded.PhoneAndroid to { onNavigate(TaspiyaScreen.TOOLS) }),
+            Triple(s.hub12Title, if (notificationConnected) s.verified else s.allowNotifications, Icons.Rounded.NotificationsActive to { onNavigate(TaspiyaScreen.MESSAGES_CALLS) }),
+            Triple(s.hub13Title, s.hub13Sub, Icons.Rounded.NotificationsActive to { onNavigate(TaspiyaScreen.MESSAGES_CALLS) }),
+            Triple(s.hub14Title, s.hub14Sub, Icons.Rounded.BatteryChargingFull to { onNavigate(TaspiyaScreen.REMINDERS) }),
+            Triple(s.hub15Title, settings.languageMode.label, Icons.Rounded.Language to { onNavigate(TaspiyaScreen.LANGUAGE) }),
+            Triple(s.hub16Title, s.hub16Sub, Icons.Rounded.Palette to { onNavigate(TaspiyaScreen.THEMES) }),
+            Triple(s.hub17Title, s.hub17Sub, Icons.Rounded.Security to { onNavigate(TaspiyaScreen.PRIVACY) }),
+            Triple(s.hub18Title, if (settings.instantVoiceMode) s.active else s.offline, Icons.Rounded.Speed to { onNavigate(TaspiyaScreen.SETTINGS) }),
+            Triple(s.hub19Title, s.hub19Sub, Icons.Rounded.VerifiedUser to { onNavigate(TaspiyaScreen.LICENSE) }),
+            Triple(s.hub20Title, s.hub20Sub, Icons.Rounded.Info to { onNavigate(TaspiyaScreen.ABOUT) }),
+            Triple(s.hub21Title, "${telemetry.androidVersion} • ${if (accessibilityConnected) s.online else s.offline}", Icons.Rounded.BugReport to { onNavigate(TaspiyaScreen.ABOUT) })
         )
 
         items.forEach { (title, subtitle, actionPair) ->
@@ -197,6 +198,7 @@ fun ApiConfigScreen(
     onTestGemini: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var geminiKey by remember(settings.customGeminiKey) { mutableStateOf(settings.customGeminiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
@@ -221,8 +223,8 @@ fun ApiConfigScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "API Key",
-            subtitle = "Connect Gemini API directly (No Firebase)",
+            title = s.apiKeyTitle,
+            subtitle = s.apiKeySubtitle,
             onBack = onBack,
             testTagPrefix = "api_config"
         )
@@ -234,10 +236,10 @@ fun ApiConfigScreen(
             else -> com.example.ui.theme.StatusAmber
         }
         val badgeText = when {
-            isTesting -> "CHECKING…"
-            isVerifiedOnline -> "ONLINE"
-            hasFailedError -> "FAILED"
-            else -> "KEY NEEDED"
+            isTesting -> s.checking
+            isVerifiedOnline -> s.online
+            hasFailedError -> s.failed
+            else -> s.keyNeeded
         }
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -249,7 +251,7 @@ fun ApiConfigScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Gemini API Key",
+                    text = s.geminiApiKeyTitle,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = cardColor
                 )
@@ -261,9 +263,9 @@ fun ApiConfigScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (isVerifiedOnline) {
-                    "Verified & connected with auto-detected model: ${settings.geminiModelId}. Female voice (${settings.selectedGeminiVoiceName}) is active by default."
+                    "${s.apiKeyVerifiedDescPrefix} ${settings.geminiModelId} (${settings.selectedGeminiVoiceName})"
                 } else {
-                    "Paste your valid Gemini API key. TASFIA AI auto-detects every model enabled for your key (Flash, Pro, Thinking, TTS) and rejects invalid keys."
+                    s.apiKeyUnverifiedDesc
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -272,11 +274,11 @@ fun ApiConfigScreen(
             OutlinedTextField(
                 value = geminiKey,
                 onValueChange = { geminiKey = it },
-                label = { Text("Paste Gemini API key (AIza...)") },
+                label = { Text(s.pasteApiKeyHint) },
                 visualTransformation = if (showGeminiKey) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     androidx.compose.material3.IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
-                        Text(if (showGeminiKey) "Hide" else "Show", style = MaterialTheme.typography.labelSmall)
+                        Text(if (showGeminiKey) s.hide else s.show, style = MaterialTheme.typography.labelSmall)
                     }
                 },
                 singleLine = true,
@@ -289,14 +291,14 @@ fun ApiConfigScreen(
                     enabled = !isTesting,
                     modifier = Modifier.weight(1.2f).heightIn(min = 48.dp).testTag("api_gemini_save_btn")
                 ) {
-                    Text(if (isTesting) "Verifying…" else "Save & Connect")
+                    Text(if (isTesting) s.verifying else s.saveAndConnect)
                 }
                 OutlinedButton(
                     onClick = { onTestGemini(geminiKey) },
                     enabled = !isTesting,
                     modifier = Modifier.weight(0.9f).heightIn(min = 48.dp)
                 ) {
-                    Text("Test Key")
+                    Text(s.testKey)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -312,7 +314,7 @@ fun ApiConfigScreen(
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                Text("Get free Gemini API key (AI Studio)")
+                Text(s.getFreeApiKey)
             }
         }
 
@@ -320,7 +322,7 @@ fun ApiConfigScreen(
         if (!testError.isNullOrBlank()) Text(testError, color = StatusCoral, style = MaterialTheme.typography.bodySmall)
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Voice Engine Provider", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.voiceEngineProvider, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(8.dp))
             VoiceProviderMode.entries.forEach { mode ->
                 val selected = settings.voiceProvider == mode
@@ -344,11 +346,11 @@ fun ApiConfigScreen(
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Gemini Model (Auto-Detected) & Groq Backup", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.modelAndGroqTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             if (detectedModels.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Tap any model supported by your API key (${detectedModels.size} detected):",
+                    text = "${s.tapDetectedModelPrefix} (${detectedModels.size}):",
                     style = MaterialTheme.typography.labelSmall,
                     color = StatusEmerald
                 )
@@ -377,7 +379,7 @@ fun ApiConfigScreen(
                                     Text(m.id, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
                                     Text(m.displayName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                if (active) StatusBadge("ACTIVE", StatusEmerald)
+                                if (active) StatusBadge(s.active, StatusEmerald)
                             }
                         }
                     }
@@ -387,7 +389,7 @@ fun ApiConfigScreen(
             OutlinedTextField(
                 value = modelInput,
                 onValueChange = { modelInput = it },
-                label = { Text("Active Gemini Model (auto-detected)") },
+                label = { Text(s.activeGeminiModelHint) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -395,7 +397,7 @@ fun ApiConfigScreen(
             OutlinedTextField(
                 value = groqKey,
                 onValueChange = { groqKey = it },
-                label = { Text("Optional Groq API Key (backup)") },
+                label = { Text(s.optionalGroqKeyHint) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -403,21 +405,21 @@ fun ApiConfigScreen(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onSaveGeminiModel(modelInput) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Save Model")
+                    Text(s.saveModel)
                 }
                 OutlinedButton(onClick = { onSaveGroqKey(groqKey) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Save Groq")
+                    Text(s.saveGroq)
                 }
             }
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("ElevenLabs API (Optional Neural Voice)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.elevenLabsOptionalTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = elevenKey,
                 onValueChange = { elevenKey = it },
-                label = { Text("ElevenLabs API Key") },
+                label = { Text(s.elevenLabsKeyHint) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("elevenlabs_key_input")
@@ -426,7 +428,7 @@ fun ApiConfigScreen(
             OutlinedTextField(
                 value = elevenVoice,
                 onValueChange = { elevenVoice = it },
-                label = { Text("ElevenLabs Voice ID") },
+                label = { Text(s.voiceIdHint) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -434,7 +436,7 @@ fun ApiConfigScreen(
             OutlinedTextField(
                 value = elevenModel,
                 onValueChange = { elevenModel = it },
-                label = { Text("Model ID (default: eleven_v3)") },
+                label = { Text(s.modelIdHint) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -443,21 +445,21 @@ fun ApiConfigScreen(
                 Button(
                     onClick = { onSaveElevenLabs(elevenKey, elevenVoice, elevenModel) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Save Keys") }
+                ) { Text(s.saveKeys) }
                 OutlinedButton(
                     onClick = { onTestElevenLabs(elevenKey) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Test Key") }
+                ) { Text(s.testKey) }
             }
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Custom AI Instructions", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.customInstructionsTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = instructions,
                 onValueChange = { instructions = it },
-                label = { Text("Extra instructions for Tasfia (tone, rules, style)") },
+                label = { Text(s.customInstructionsHint) },
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -465,7 +467,7 @@ fun ApiConfigScreen(
             Button(
                 onClick = { onSaveCustomInstructions(instructions) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text("Save Instructions") }
+            ) { Text(s.saveInstructions) }
         }
 
         if (testStatus.isNotBlank()) Text(testStatus, color = StatusEmerald, style = MaterialTheme.typography.bodySmall)

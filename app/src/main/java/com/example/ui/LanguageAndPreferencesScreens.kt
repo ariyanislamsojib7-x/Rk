@@ -68,6 +68,7 @@ fun LanguageScreen(
         Triple(LanguageMode.AUTO, "Auto Detect", "বাংলা + EN + हिन्दी")
     )
 
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,10 +78,16 @@ fun LanguageScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         ScreenTopHeader(
-            title = "Language",
-            subtitle = "Voice & reply language for Tasfia",
+            title = s.languageTitle,
+            subtitle = s.languageSubtitle,
             onBack = onBack,
             testTagPrefix = "language"
+        )
+        Text(
+            text = s.languageAppliedHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = ElectricCyan,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
 
         items.forEach { (mode, nativeTitle, engLabel) ->
@@ -138,6 +145,7 @@ fun PreferencesScreen(
     onOpenMessagesCalls: () -> Unit,
     onBack: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var countryCodeInput by remember(settings.defaultCountryCode) { mutableStateOf(settings.defaultCountryCode) }
 
     Column(
@@ -149,8 +157,8 @@ fun PreferencesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "Preferences",
-            subtitle = "Memory, personality, reply timing & wake mode",
+            title = s.prefsTitle,
+            subtitle = s.prefsSubtitle,
             onBack = onBack,
             testTagPrefix = "preferences"
         )
@@ -159,11 +167,11 @@ fun PreferencesScreen(
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Memory, contentDescription = null, tint = ElectricCyan)
-                Text("Saved Memory", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
+                Text(s.savedMemoryTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = ElectricCyan)
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Saved memory: ${"%.1f".format(savedMemoryKb)} KB of 20 MB",
+                text = "${s.savedMemoryUsagePrefix} ${"%.1f".format(savedMemoryKb)} ${s.savedMemoryUsageSuffix}",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
             )
             Spacer(Modifier.height(8.dp))
@@ -174,7 +182,7 @@ fun PreferencesScreen(
             ) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Clear memory")
+                Text(s.clearMemory)
             }
         }
 
@@ -182,7 +190,7 @@ fun PreferencesScreen(
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Psychology, contentDescription = null, tint = NeonViolet)
-                Text("Personality Mode", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = NeonViolet)
+                Text(s.personalityMode, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = NeonViolet)
             }
             Spacer(Modifier.height(8.dp))
             PersonalityMode.entries.forEach { mode ->
@@ -211,7 +219,7 @@ fun PreferencesScreen(
 
         // Reply Delay & Reply Limit
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Reply Delay", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.replyDelay, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "0s", 15 to "15s", 30 to "30s").forEach { (sec, label) ->
@@ -233,10 +241,10 @@ fun PreferencesScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("Reply Limit", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.replyLimit, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "Unlimited", 20 to "20", 50 to "50").forEach { (limit, label) ->
+                listOf(0 to s.unlimited, 20 to "20", 50 to "50").forEach { (limit, label) ->
                     val selected = settings.replyLimit == limit
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -258,25 +266,25 @@ fun PreferencesScreen(
 
         // Country Code & Wake/Sleep
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Default Country Code", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(s.defaultCountryCode, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = countryCodeInput,
                     onValueChange = { countryCodeInput = it },
-                    label = { Text("e.g., 880 or 91") },
+                    label = { Text(s.countryCodeHint) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 Button(
                     onClick = { onSaveCountryCode(countryCodeInput) },
                     modifier = Modifier.heightIn(min = 52.dp)
-                ) { Text("Save") }
+                ) { Text(s.save) }
             }
             Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Wake / Sleep Mode", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                    Text(s.wakeSleepMode, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                     Text("\"${settings.wakeWord}\" / \"${settings.sleepWord}\"", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = settings.wakeSleepEnabled, onCheckedChange = onToggleWakeSleep)
@@ -288,7 +296,7 @@ fun PreferencesScreen(
             ) {
                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("WhatsApp & Messenger Announcer")
+                Text(s.whatsappMessengerAnnouncer)
             }
         }
 

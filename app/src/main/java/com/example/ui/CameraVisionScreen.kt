@@ -120,6 +120,7 @@ fun CameraVisionScreen(
         hasCameraPermission = granted
     }
 
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -129,8 +130,8 @@ fun CameraVisionScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "Camera Vision AI",
-            subtitle = "Live CameraX + Gemini Multimodal OCR & Analysis",
+            title = s.cameraVisionTitle,
+            subtitle = s.cameraVisionSubtitle,
             onBack = onBack,
             testTagPrefix = "camera_vision"
         )
@@ -140,12 +141,12 @@ fun CameraVisionScreen(
                 Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Camera Permission Needed",
+                    s.cameraPermNeededTitle,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "TASFIA AI uses your camera only when you open Camera Vision to describe objects, read text (OCR), or answer visual questions.",
+                    s.cameraPermNeededDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -155,7 +156,7 @@ fun CameraVisionScreen(
                         onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("camera_grant_btn")
                     ) {
-                        Text("Allow Camera")
+                        Text(s.allowCamera)
                     }
                     OutlinedButton(
                         onClick = onPickPhoto,
@@ -163,7 +164,7 @@ fun CameraVisionScreen(
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pick Photo")
+                        Text(s.pickPhoto)
                     }
                 }
             }
