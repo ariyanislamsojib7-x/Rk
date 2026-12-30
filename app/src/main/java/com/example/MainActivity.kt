@@ -92,6 +92,7 @@ import com.example.ui.FeatureDirectoryScreen
 import com.example.ui.MessageAndSchedulerHubScreen
 import com.example.ui.QrAndDocStudioScreen
 import com.example.ui.SecuritySuiteScreen
+import com.example.ui.StartupPermissionSetupScreen
 import com.example.ui.UtilitiesHubScreen
 import com.example.ui.resolveLivePose
 import com.example.ui.theme.JarvisUltimateTheme
@@ -118,6 +119,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by jarvisCore.settings.collectAsStateWithLifecycle()
+            val accessibilityConnected by jarvisCore.accessibilityConnected.collectAsStateWithLifecycle()
+            val notificationAccessConnected by jarvisCore.notificationAccessConnected.collectAsStateWithLifecycle()
             var showSplash by rememberSaveable { mutableStateOf(true) }
             JarvisUltimateTheme(
                 themeId = settings.themeId,
@@ -130,7 +133,16 @@ class MainActivity : ComponentActivity() {
                             onComplete = { jarvisCore.completeOnboarding() },
                             onSetupPermissions = {
                                 jarvisCore.completeOnboarding()
+                                jarvisCore.reopenPermissionsSetup()
                             }
+                        )
+                        !settings.permissionsSetupCompleted -> StartupPermissionSetupScreen(
+                            assistantName = settings.assistantName,
+                            accessibilityConnected = accessibilityConnected,
+                            notificationAccessConnected = notificationAccessConnected,
+                            onRefreshSystemState = { jarvisCore.refreshSystemSnapshot() },
+                            onSpeakIntro = { text, langCode -> jarvisCore.speakMessageAloud(text, langCode) },
+                            onFinish = { jarvisCore.completePermissionsSetup() }
                         )
                         else -> TaspiyaApp(jarvisCore = jarvisCore)
                     }
@@ -676,6 +688,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 TaspiyaScreen.PERMISSIONS -> PermissionsHubScreen(
                     permissionStatuses = permissionStatuses,
                     onRequestPermission = handlePermissionClick,
+                    onRunGuidedSetup = { jarvisCore.reopenPermissionsSetup() },
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 

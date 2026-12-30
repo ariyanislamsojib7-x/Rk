@@ -162,7 +162,8 @@ data class AssistantSettings(
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     val geminiModelId: String = "gemini-2.5-flash",
     val customInstructions: String = "",
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val permissionsSetupCompleted: Boolean = false
 )
 
 class SettingsManager(private val context: Context) {
@@ -234,6 +235,7 @@ class SettingsManager(private val context: Context) {
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
         val CUSTOM_INSTRUCTIONS = stringPreferencesKey("custom_instructions")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
+        val PERMISSIONS_SETUP_DONE = booleanPreferencesKey("permissions_setup_completed")
     }
 
     val settings: Flow<AssistantSettings> = context.jarvisDataStore.data.map { prefs ->
@@ -331,7 +333,8 @@ class SettingsManager(private val context: Context) {
             elevenLabsVoiceId = prefs[Keys.ELEVEN_VOICE] ?: d.elevenLabsVoiceId,
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
-            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            permissionsSetupCompleted = prefs[Keys.PERMISSIONS_SETUP_DONE] ?: false
         )
     }
 
@@ -443,6 +446,7 @@ class SettingsManager(private val context: Context) {
     suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().ifEmpty { "gemini-2.5-flash" })
     suspend fun updateCustomInstructions(text: String) = editString(Keys.CUSTOM_INSTRUCTIONS, text.trim().take(600))
     suspend fun setOnboardingCompleted(done: Boolean) = editBool(Keys.ONBOARDING_DONE, done)
+    suspend fun setPermissionsSetupCompleted(done: Boolean) = editBool(Keys.PERMISSIONS_SETUP_DONE, done)
 
     private suspend fun editString(key: Preferences.Key<String>, value: String) {
         context.jarvisDataStore.edit { it[key] = value }

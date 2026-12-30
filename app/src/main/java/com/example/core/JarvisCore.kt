@@ -1718,6 +1718,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _apiTestStatus.value = "Custom AI instructions saved."
     }
     fun completeOnboarding() = viewModelScope.launch { settingsManager.setOnboardingCompleted(true) }
+    fun completePermissionsSetup() = viewModelScope.launch {
+        settingsManager.setPermissionsSetupCompleted(true)
+        refreshSystemSnapshot()
+    }
+    fun reopenPermissionsSetup() = viewModelScope.launch {
+        settingsManager.setPermissionsSetupCompleted(false)
+    }
 
     fun testElevenLabsConnection(apiKey: String) {
         viewModelScope.launch {

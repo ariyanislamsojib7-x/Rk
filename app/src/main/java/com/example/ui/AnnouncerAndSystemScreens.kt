@@ -364,6 +364,7 @@ private data class SpecialPermissionEntry(
 fun PermissionsHubScreen(
     permissionStatuses: List<PermissionStatusItem>,
     onRequestPermission: (PermissionStatusItem) -> Unit,
+    onRunGuidedSetup: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -429,6 +430,15 @@ fun PermissionsHubScreen(
             onBack = onBack,
             testTagPrefix = "permissions"
         )
+
+        Button(
+            onClick = onRunGuidedSetup,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("run_guided_perm_setup_btn")
+        ) {
+            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Run Guided Setup (1/2 & 2/2)")
+        }
 
         permissionStatuses.forEach { item ->
             PermissionCardRow(
