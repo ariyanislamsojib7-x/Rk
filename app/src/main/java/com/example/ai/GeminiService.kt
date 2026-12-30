@@ -148,97 +148,112 @@ class GeminiService {
             }
             val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey&pageSize=100"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 12_000
-                readTimeout = 15_000
-                setRequestProperty("Accept", "application/json")
+            var raw = ""
+            var code = -1
+            var lastIoErr: Exception? = null
+            for (attempt in 1..2) {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Connection", "close")
+                }
+                try {
+                    code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    lastIoErr = null
+                    break
+                } catch (e: java.net.SocketTimeoutException) {
+                    lastIoErr = e
+                    Log.w(TAG, "fetchAvailableModels timeout on attempt $attempt; retrying…")
+                } finally {
+                    conn.disconnect()
+                }
             }
-            try {
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) {
-                    val apiErr = runCatching {
-                        JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
-                    }.getOrDefault("")
-                    if (isInvalidKeyError(code, apiErr)) {
-                        throw IllegalStateException("Invalid Gemini API key! Verification failed (HTTP $code). Please paste a valid key from Google AI Studio.")
-                    }
-                    throw IllegalStateException(apiErr.ifBlank { "Gemini API key verification failed (HTTP $code)." })
+            if (lastIoErr != null) {
+                throw IllegalStateException("Network timeout reaching Google Gemini API. Check your internet/VPN and try again.")
+            }
+
+            if (code !in 200..299) {
+                val apiErr = runCatching {
+                    JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("")
+                if (isInvalidKeyError(code, apiErr)) {
+                    throw IllegalStateException("Invalid Gemini API key! Verification failed (HTTP $code). Please paste a valid key from Google AI Studio.")
+                }
+                throw IllegalStateException(apiErr.ifBlank { "Gemini API key verification failed (HTTP $code)." })
+            }
+
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("models") ?: JSONArray()
+            val discovered = mutableListOf<GeminiModelInfo>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawName = obj.optString("name", "").trim()
+                val id = rawName.removePrefix("models/").trim()
+                if (id.isBlank()) continue
+                if (!id.startsWith("gemini", ignoreCase = true)) continue
+
+                val lower = id.lowercase()
+                // Skip non-chat/utility models like embeddings, imagen, veo, robotics, etc.
+                if (lower.contains("embedding") || lower.contains("aqa") || lower.contains("imagen") || lower.contains("veo") || lower.contains("robotics") || lower.contains("computer-use")) {
+                    continue
                 }
 
-                val root = JSONObject(raw)
-                val arr = root.optJSONArray("models") ?: JSONArray()
-                val discovered = mutableListOf<GeminiModelInfo>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val rawName = obj.optString("name", "").trim()
-                    val id = rawName.removePrefix("models/").trim()
-                    if (id.isBlank()) continue
-                    if (!id.startsWith("gemini", ignoreCase = true)) continue
-
-                    val lower = id.lowercase()
-                    // Skip non-chat/utility models like embeddings, imagen, veo, robotics, etc.
-                    if (lower.contains("embedding") || lower.contains("aqa") || lower.contains("imagen") || lower.contains("veo") || lower.contains("robotics") || lower.contains("computer-use")) {
-                        continue
-                    }
-
-                    val methods = obj.optJSONArray("supportedGenerationMethods")
-                    var supportsGenerate = false
-                    if (methods != null) {
-                        for (j in 0 until methods.length()) {
-                            if (methods.optString(j) == "generateContent") {
-                                supportsGenerate = true
-                                break
-                            }
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                var supportsGenerate = false
+                if (methods != null) {
+                    for (j in 0 until methods.length()) {
+                        if (methods.optString(j) == "generateContent") {
+                            supportsGenerate = true
+                            break
                         }
                     }
-                    if (!supportsGenerate) continue
-
-                    val isTts = lower.contains("tts")
-                    val isPro = lower.contains("pro") || lower.contains("thinking")
-                    val isFast = lower.contains("flash") && !isTts
-                    val displayName = obj.optString("displayName", id).ifBlank { id }
-                    val description = obj.optString("description", "").take(90)
-
-                    discovered.add(
-                        GeminiModelInfo(
-                            id = id,
-                            displayName = displayName,
-                            description = description.ifBlank {
-                                when {
-                                    isTts -> "Native Gemini Voice TTS"
-                                    isPro -> "Advanced reasoning & Pro model"
-                                    lower.contains("lite") -> "Ultra-fast lightweight model"
-                                    else -> "Fast multimodal Gemini model"
-                                }
-                            },
-                            isTts = isTts,
-                            isProOrThinking = isPro,
-                            isFast = isFast
-                        )
-                    )
                 }
+                if (!supportsGenerate) continue
 
-                discovered.sortedWith(
-                    compareByDescending<GeminiModelInfo> { modelVersionScore(it.id) }
-                        .thenByDescending { it.isFast && !it.id.contains("preview", true) && !it.id.contains("exp", true) && !it.id.contains("lite", true) }
-                        .thenByDescending { it.isFast && !it.id.contains("exp", true) }
-                        .thenByDescending { it.isProOrThinking && !it.id.contains("exp", true) }
-                        .thenBy { it.id.contains("preview", true) || it.id.contains("exp", true) }
-                        .thenBy { it.id }
+                val isTts = lower.contains("tts")
+                val isPro = lower.contains("pro") || lower.contains("thinking")
+                val isFast = lower.contains("flash") && !isTts
+                val displayName = obj.optString("displayName", id).ifBlank { id }
+                val description = obj.optString("description", "").take(90)
+
+                discovered.add(
+                    GeminiModelInfo(
+                        id = id,
+                        displayName = displayName,
+                        description = description.ifBlank {
+                            when {
+                                isTts -> "Native Gemini Voice TTS"
+                                isPro -> "Advanced reasoning & Pro model"
+                                lower.contains("lite") -> "Ultra-fast lightweight model"
+                                else -> "Fast multimodal Gemini model"
+                            }
+                        },
+                        isTts = isTts,
+                        isProOrThinking = isPro,
+                        isFast = isFast
+                    )
                 )
-            } finally {
-                conn.disconnect()
             }
+
+            discovered.sortedWith(
+                compareByDescending<GeminiModelInfo> { modelVersionScore(it.id) }
+                    .thenByDescending { it.isFast && !it.id.contains("preview", true) && !it.id.contains("exp", true) && !it.id.contains("lite", true) }
+                    .thenByDescending { it.isFast && !it.id.contains("exp", true) }
+                    .thenByDescending { it.isProOrThinking && !it.id.contains("exp", true) }
+                    .thenBy { it.id.contains("preview", true) || it.id.contains("exp", true) }
+                    .thenBy { it.id }
+            )
         }
     }
 
     /**
      * Verifies the API key against the live Gemini API, auto-detects ALL enabled models,
      * finds the best working model for THIS exact key (never failing because of a retired
-     * default like gemini-2.5-pro), and rejects invalid/mismatched keys strictly.
+     * default like gemini-2.5-pro or a single slow model timeout), and rejects invalid keys strictly.
      */
     suspend fun verifyAndAutoSelectModel(
         apiKey: String,
@@ -278,22 +293,23 @@ class GeminiService {
                 put(JSONObject().apply {
                     put("role", "user")
                     put("parts", JSONArray().apply {
-                        put(JSONObject().apply { put("text", "Reply with just: OK") })
+                        put(JSONObject().apply { put("text", "OK") })
                     })
                 })
             })
             put("generationConfig", JSONObject().apply {
-                put("maxOutputTokens", 32)
+                put("maxOutputTokens", 64)
             })
         }
 
         var lastError: String? = null
+        var hadOnlyTimeouts = true
         val testedSet = mutableSetOf<String>()
         for (model in candidates) {
             if (!testedSet.add(model)) continue
-            if (testedSet.size > 8) break
+            if (testedSet.size > 5) break
             try {
-                val reply = callGenerateContent(cleanKey, model, probeBody, 14_000)
+                val reply = callGenerateContent(cleanKey, model, probeBody, 12_000)
                 return@withContext GeminiVerificationResult(
                     ok = true,
                     activeModelId = model,
@@ -315,13 +331,44 @@ class GeminiService {
                     Log.w(TAG, "Auto-detect skipping unavailable model $model: ${e.message}")
                     continue
                 }
-                // Unknown 4xx/5xx: try next candidate if available
+                // Empty response (e.g., MAX_TOKENS on a thinking model) still proves the model & key work!
+                if (e.httpCode in 200..299) {
+                    return@withContext GeminiVerificationResult(
+                        ok = true,
+                        activeModelId = model,
+                        detectedTtsModelId = bestTts,
+                        availableModels = chatModels.take(18),
+                        replyPreview = "OK"
+                    )
+                }
+                hadOnlyTimeouts = false
                 Log.w(TAG, "Auto-detect model $model error (${e.httpCode}): ${e.message}")
+            } catch (e: java.net.SocketTimeoutException) {
+                lastError = "Request timed out on $model; trying next fast model…"
+                Log.w(TAG, "Auto-detect timeout on $model; continuing to next model")
+                continue
             } catch (e: Exception) {
+                hadOnlyTimeouts = false
                 lastError = e.localizedMessage ?: "Network error while verifying key."
                 Log.w(TAG, "Auto-detect network error on $model: $lastError")
-                break
+                continue
             }
+        }
+
+        // Google's /v1beta/models already authenticated this exact API key with HTTP 200!
+        // If individual chat probes only timed out due to slow network or cold model startup,
+        // connect cleanly using the best auto-detected model rather than falsely failing a valid key.
+        if (chatModels.isNotEmpty() && hadOnlyTimeouts) {
+            val bestAuto = chatModels.firstOrNull {
+                it.isFast && !it.id.contains("exp", true) && !it.id.contains("preview", true)
+            }?.id ?: chatModels.first().id
+            return@withContext GeminiVerificationResult(
+                ok = true,
+                activeModelId = bestAuto,
+                detectedTtsModelId = bestTts,
+                availableModels = chatModels.take(18),
+                replyPreview = "Verified via Google AI Studio models list"
+            )
         }
 
         GeminiVerificationResult(
@@ -476,7 +523,7 @@ class GeminiService {
                 primaryModel = targetModel,
                 fallbackModels = (listOf(normalizedPrimary) + fallbackModels).distinct(),
                 body = requestBody,
-                timeoutMs = if (attachedImage != null) 25_000 else 18_000,
+                timeoutMs = if (attachedImage != null) 32_000 else 28_000,
                 onModelUsed = onModelUsed
             )
         } catch (e: CancellationException) {
@@ -572,6 +619,10 @@ class GeminiService {
                 return output
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: java.net.SocketTimeoutException) {
+                lastException = IllegalStateException("Request timed out on $model. Check internet or retry.")
+                Log.w(TAG, "Model $model timed out; trying next auto-fallback model…")
+                continue
             } catch (e: GeminiApiException) {
                 lastException = e
                 if (isInvalidKeyError(e.httpCode, e.message.orEmpty())) {
@@ -600,10 +651,11 @@ class GeminiService {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 12_000
+            connectTimeout = 15_000
             readTimeout = timeoutMs
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
