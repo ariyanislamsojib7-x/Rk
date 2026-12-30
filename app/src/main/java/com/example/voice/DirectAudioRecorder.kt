@@ -23,7 +23,7 @@ import kotlin.math.sqrt
 
 private const val TAG = "DirectAudioRecorder"
 private const val REC_SAMPLE_RATE = 16000
-private const val FRAME_BYTES = 1600 // 50ms of 16kHz 16-bit mono PCM
+private const val FRAME_BYTES = 1280 // 40ms of 16kHz 16-bit mono PCM
 
 /**
  * Adaptive-VAD raw PCM -> WAV recorder used as the rock-solid fallback whenever
@@ -48,7 +48,7 @@ class DirectAudioRecorder {
 
     @SuppressLint("MissingPermission")
     fun startRecording(
-        silenceTimeoutMs: Long = 1350L,
+        silenceTimeoutMs: Long = 950L,
         maxDurationMs: Long = 45_000L,
         noSpeechTimeoutMs: Long = 10_000L,
         onWavReady: (ByteArray) -> Unit,

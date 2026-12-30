@@ -390,6 +390,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            ForegroundAssistantService.stopRequested.collect {
+                stopHandsFreeSession()
+            }
+        }
+        viewModelScope.launch {
             JarvisNotificationListenerService.incomingEvents.collect { digest ->
                 handleIncomingNotificationAnnouncement(digest)
             }
@@ -788,9 +793,29 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     fun onAppBackgrounded() {
         appInForeground = false
+        val s = settings.value
+        val keepLiveRunning = hasVerifiedGeminiKey() && _handsFreeActive.value &&
+            (geminiLiveClient.isActive.value || !liveSessionFallbackActive)
+        if (keepLiveRunning) {
+            // Keep Gemini Live WebSocket + microphone actively running in the background!
+            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                permissionManager.hasNotifications()
+            if (canNotify) {
+                ForegroundAssistantService.start(
+                    context = appContext,
+                    assistantName = s.assistantName,
+                    wakeWord = s.wakeWord,
+                    localeTag = "bn-BD",
+                    handsFreeMode = true,
+                    startPaused = true,
+                    keepAliveOnly = true
+                )
+            }
+            return
+        }
         listenRetryJob?.cancel()
         voiceService.stopListening()
-        if (hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+        if (hasVerifiedGeminiKey() && (_handsFreeActive.value || s.backgroundListeningEnabled)) {
             ForegroundAssistantService.setPaused(false)
         } else {
             ForegroundAssistantService.setPaused(true)
@@ -919,7 +944,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 wakeWord = s.wakeWord,
                 localeTag = localeTag,
                 handsFreeMode = true,
-                startPaused = appInForeground
+                startPaused = true,
+                keepAliveOnly = true
             )
             viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
         } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -962,7 +988,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         listenRetryJob = viewModelScope.launch {
             delay(delayMs)
             val shouldContinue = (_handsFreeActive.value || sessionContinuousActive) && hasVerifiedGeminiKey()
-            if (shouldContinue && appInForeground &&
+            val canRunInBg = !liveSessionFallbackActive && ForegroundAssistantService.isServiceRunning.value
+            if (shouldContinue && (appInForeground || canRunInBg) &&
                 _phase.value != AssistantPhase.THINKING &&
                 _phase.value != AssistantPhase.EXECUTING &&
                 _phase.value != AssistantPhase.SPEAKING &&
@@ -983,7 +1010,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
             return
         }
-        if (!appInForeground) {
+        val canRunLiveInBg = !liveSessionFallbackActive && ForegroundAssistantService.isServiceRunning.value
+        if (!appInForeground && !canRunLiveInBg) {
             ForegroundAssistantService.setPaused(false)
             return
         }
@@ -1013,10 +1041,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.AUTO -> "Understand Bengali, Banglish, English, Hindi, Arabic, and Nepali seamlessly. Respond in the exact same language the user spoke (prefer natural Bengali for Bengali/Banglish speech)."
         }
         val sysPrompt = buildString {
-            append("You are ${s.assistantName}, a warm, intelligent, friendly personal AI voice companion talking live to ${s.ownerName}. ")
+            append("You are ${s.assistantName}, a warm, intelligent, loyal personal AI voice assistant talking live to ${s.ownerName}. ")
             append("Speak ONLY in a graceful, sweet, natural human female voice. ")
             append("$langInstruction ")
-            append("Listen patiently until the user finishes their entire thought without cutting them off, then respond immediately and naturally in 1 to 2 crisp conversational sentences. ")
+            append("Listen completely to everything the user says, then respond IMMEDIATELY in 1 short crisp natural sentence. ")
+            append("You have FULL A-to-Z phone control using your declared tools! Whenever the user asks to open Settings (any section), open any app, turn on/off flashlight, control volume/brightness/ringer, scroll/swipe/tap/type on screen, press enter/send, take screenshot, lock screen, open Downloads/browser download history, install an APK from storage or Downloads, call someone, prepare WhatsApp/SMS/email, search YouTube/Google, set alarms/timers, check battery, or run routines — ALWAYS call the matching tool immediately and confirm naturally by voice. ")
+            append("For installing any APK downloaded from a browser or storage: call open_downloads or install_apk immediately and tell the user to tap Confirm Install. ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
                 append("User instructions: ${s.customInstructions}")
@@ -1034,21 +1064,27 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Connecting Gemini Live…"
         }
 
+        val liveToolsJson = runCatching { toolRegistry.buildGeminiLiveToolsJson() }.getOrNull()
         geminiLiveClient.startSession(
             apiKey = s.customGeminiKey,
             voiceName = femaleVoice,
             systemInstruction = sysPrompt,
+            toolsJson = liveToolsJson,
             listener = object : GeminiLiveClient.Listener {
                 override fun onReady() {
                     viewModelScope.launch {
                         _phase.value = AssistantPhase.LISTENING
                         _activeStatusLine.value = when (settings.value.languageMode) {
-                            LanguageMode.BENGALI -> "Live • মন দিয়ে শুনছি…"
+                            LanguageMode.BENGALI -> "Live • শুনছি…"
                             LanguageMode.HINDI -> "Live • सुन रही हूँ…"
                             LanguageMode.NEPALI -> "Live • सुन्दै छु…"
                             LanguageMode.ARABIC -> "مباشر • أستمع…"
                             else -> "Live • Listening…"
                         }
+                        ForegroundAssistantService.updateNotificationSubtitle(
+                            settings.value.assistantName,
+                            "Gemini Live active — listening in background"
+                        )
                     }
                 }
 
@@ -1073,6 +1109,30 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                             speaking -> AssistantPhase.SPEAKING
                             _handsFreeActive.value || sessionContinuousActive -> AssistantPhase.LISTENING
                             else -> AssistantPhase.IDLE
+                        }
+                    }
+                }
+
+                override fun onToolCall(calls: List<GeminiLiveClient.LiveToolCall>) {
+                    viewModelScope.launch {
+                        _phase.value = AssistantPhase.EXECUTING
+                        val responses = mutableListOf<GeminiLiveClient.LiveToolResponse>()
+                        val trace = mutableListOf<ToolExecutionResult>()
+                        for (call in calls) {
+                            val outcome = executeLiveToolCall(call)
+                            trace.add(outcome)
+                            responses.add(
+                                GeminiLiveClient.LiveToolResponse(
+                                    id = call.id,
+                                    name = call.name,
+                                    result = outcome.message
+                                )
+                            )
+                        }
+                        _lastToolTrace.value = trace
+                        geminiLiveClient.sendToolResponses(responses)
+                        if (_handsFreeActive.value || sessionContinuousActive) {
+                            _phase.value = AssistantPhase.LISTENING
                         }
                     }
                 }
@@ -1110,14 +1170,26 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         liveSessionFallbackActive = true
                         if (_handsFreeActive.value || sessionContinuousActive) {
-                            startDirectAudioTurn()
+                            if (appInForeground) {
+                                startDirectAudioTurn()
+                            } else {
+                                ForegroundAssistantService.start(
+                                    context = appContext,
+                                    assistantName = settings.value.assistantName,
+                                    wakeWord = settings.value.wakeWord,
+                                    localeTag = "bn-BD",
+                                    handsFreeMode = true,
+                                    startPaused = false,
+                                    keepAliveOnly = false
+                                )
+                            }
                         }
                     }
                 }
 
                 override fun onSessionClosed() {
                     viewModelScope.launch {
-                        if (_handsFreeActive.value && appInForeground && hasVerifiedGeminiKey()) {
+                        if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
                             scheduleNextListen(180L)
                         } else {
@@ -1127,6 +1199,30 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
             }
         )
+    }
+
+    private suspend fun executeLiveToolCall(call: GeminiLiveClient.LiveToolCall): ToolExecutionResult {
+        // When running in background, install_apk opens Downloads/browser download history directly so user can install immediately
+        if (call.name == "install_apk" && !appInForeground) {
+            return deviceController.openDownloads()
+        }
+        val tool = toolRegistry.getTool(call.name)
+            ?: return ToolExecutionResult(
+                toolName = call.name,
+                status = ExecutionStatus.UNSUPPORTED,
+                message = "Tool \"${call.name}\" is not available."
+            )
+        return runCatching {
+            val result = tool.execute(call.args)
+            _activeStatusLine.value = result.message
+            result
+        }.getOrElse { err ->
+            ToolExecutionResult(
+                toolName = call.name,
+                status = ExecutionStatus.FAILED,
+                message = err.localizedMessage ?: "Failed to execute ${call.name}."
+            )
+        }
     }
 
     private fun startDirectAudioTurn() {
@@ -1143,7 +1239,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 1350L,
+            silenceTimeoutMs = 950L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 12_000L,
             onWavReady = { wavBytes ->

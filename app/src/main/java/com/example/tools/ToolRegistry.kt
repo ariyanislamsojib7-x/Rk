@@ -5,6 +5,8 @@ import com.example.accessibility.AccessibilityController
 import com.example.data.MemoryManager
 import com.example.data.NoteDao
 import com.example.data.NoteEntity
+import org.json.JSONArray
+import org.json.JSONObject
 
 class ToolRegistry(
     private val appLauncher: AppLauncher,
@@ -41,6 +43,44 @@ class ToolRegistry(
             append("- ${tool.name}")
             if (params.isNotEmpty()) append("($params)")
             append("$confirm: ${tool.description.substringBefore('.')}\n")
+        }
+    }
+
+    /**
+     * Generates official Gemini Live BidiGenerateContent `functionDeclarations`
+     * for full A-to-Z voice control over the Android phone.
+     */
+    fun buildGeminiLiveToolsJson(): JSONArray {
+        val declarations = JSONArray()
+        tools.values.forEach { tool ->
+            val properties = JSONObject()
+            val required = JSONArray()
+            tool.parameters.forEach { p ->
+                properties.put(p.name, JSONObject().apply {
+                    put("type", "STRING")
+                    put("description", p.description)
+                })
+                if (p.required) required.put(p.name)
+            }
+            val schema = JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", properties)
+                if (required.length() > 0) {
+                    put("required", required)
+                }
+            }
+            declarations.put(JSONObject().apply {
+                put("name", tool.name)
+                put("description", tool.description)
+                if (tool.parameters.isNotEmpty()) {
+                    put("parameters", schema)
+                }
+            })
+        }
+        return JSONArray().apply {
+            put(JSONObject().apply {
+                put("functionDeclarations", declarations)
+            })
         }
     }
 
@@ -574,9 +614,17 @@ class ToolRegistry(
         register(
             JarvisTool(
                 name = "install_apk",
-                description = "Open the APK file picker and hand the chosen APK to Android's official Package Installer so the user can confirm installation.",
+                description = "Open the APK file picker from phone storage or Downloads and launch Android's official Package Installer so the user can install any APK app.",
                 category = ToolCategory.APPS,
                 execute = { onRequestApkPicker() }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "open_downloads",
+                description = "Open the phone's Downloads folder and browser download history so the user can view or install downloaded APKs and files.",
+                category = ToolCategory.APPS,
+                execute = { deviceController.openDownloads() }
             )
         )
         register(

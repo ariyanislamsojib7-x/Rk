@@ -40,22 +40,36 @@ import kotlin.math.sqrt
 private const val TAG = "GeminiLiveClient"
 private const val INPUT_SAMPLE_RATE = 16000
 private const val OUTPUT_SAMPLE_RATE = 24000
-private const val MIC_CHUNK_BYTES = 3200 // 100ms of 16kHz 16-bit mono PCM
+private const val MIC_CHUNK_BYTES = 1280 // 40ms ultra-low-latency 16kHz 16-bit mono PCM
 
 /**
  * Full-duplex Google Gemini Live API client (BidiGenerateContent over WebSocket).
- * - Streams raw 16kHz PCM microphone audio directly to Gemini (zero Android SpeechRecognizer cut-offs).
- * - Gemini's own neural VAD hears 100% of Bengali, Banglish, English, Hindi, Arabic, and Nepali speech.
- * - Plays back streaming 24kHz PCM female voice (Aoede / Kore / Zephyr / Leda) instantaneously via AudioTrack.
+ * - Streams 40ms raw 16kHz PCM mic frames live to Gemini (instant real-time hearing).
+ * - Responds immediately (~420ms silence VAD) in Google's real human female voice (Aoede).
+ * - Supports full bidirectional Function Calling (tools / toolCall / toolResponse)
+ *   for complete A-to-Z Android phone control while speaking.
  * - Supports live input/output transcriptions and natural barge-in interruption.
  */
 class GeminiLiveClient {
+
+    data class LiveToolCall(
+        val id: String,
+        val name: String,
+        val args: Map<String, String>
+    )
+
+    data class LiveToolResponse(
+        val id: String,
+        val name: String,
+        val result: String
+    )
 
     interface Listener {
         fun onReady()
         fun onUserTranscriptUpdate(partial: String)
         fun onAssistantTranscriptUpdate(partial: String)
         fun onAssistantSpeakingChanged(speaking: Boolean)
+        fun onToolCall(calls: List<LiveToolCall>)
         fun onTurnComplete(userText: String, assistantText: String)
         fun onFallbackNeeded(reason: String)
         fun onSessionClosed()
@@ -134,6 +148,7 @@ class GeminiLiveClient {
         apiKey: String,
         voiceName: String,
         systemInstruction: String,
+        toolsJson: JSONArray? = null,
         listener: Listener
     ) {
         stop()
@@ -155,12 +170,12 @@ class GeminiLiveClient {
             val models = discoverLiveModels(cleanKey)
             if (closing.get()) return@launch
             if (models.isEmpty()) {
-                Log.w(TAG, "No bidiGenerateContent Live models found for this API key; using direct audio fallback.")
+                Log.w(TAG, "No bidiGenerateContent Live models found; using direct audio fallback.")
                 _isActive.value = false
                 listener.onFallbackNeeded("No Live model enabled for this API key.")
                 return@launch
             }
-            connectToLiveModel(cleanKey, models, 0, safeVoice, systemInstruction)
+            connectToLiveModel(cleanKey, models, 0, safeVoice, systemInstruction, toolsJson, includeTools = true)
         }
     }
 
@@ -203,7 +218,6 @@ class GeminiLiveClient {
                 conn.disconnect()
             }
         }
-        // Sort newest native-audio flash live models first
         val ranked = discovered.sortedWith(
             compareByDescending<String> { it.contains("native-audio", ignoreCase = true) }
                 .thenByDescending { it.contains("flash", ignoreCase = true) }
@@ -225,7 +239,9 @@ class GeminiLiveClient {
         models: List<String>,
         index: Int,
         voiceName: String,
-        systemInstruction: String
+        systemInstruction: String,
+        toolsJson: JSONArray?,
+        includeTools: Boolean
     ) {
         if (closing.get()) return
         if (index >= models.size) {
@@ -238,7 +254,7 @@ class GeminiLiveClient {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encodedKey"
         val request = Request.Builder().url(url).build()
 
-        Log.i(TAG, "Connecting Gemini Live session with model=$modelId voice=$voiceName")
+        Log.i(TAG, "Connecting Gemini Live model=$modelId voice=$voiceName tools=$includeTools")
         var didCompleteSetup = false
 
         val ws = okHttp.newWebSocket(request, object : WebSocketListener() {
@@ -247,36 +263,39 @@ class GeminiLiveClient {
                     ws.close(1000, "closed")
                     return
                 }
-                val setupPayload = JSONObject().apply {
-                    put("setup", JSONObject().apply {
-                        put("model", "models/$modelId")
-                        put("generationConfig", JSONObject().apply {
-                            put("responseModalities", JSONArray().apply { put("AUDIO") })
-                            put("speechConfig", JSONObject().apply {
-                                put("voiceConfig", JSONObject().apply {
-                                    put("prebuiltVoiceConfig", JSONObject().apply {
-                                        put("voiceName", voiceName)
-                                    })
+                val setupObj = JSONObject().apply {
+                    put("model", "models/$modelId")
+                    put("generationConfig", JSONObject().apply {
+                        put("responseModalities", JSONArray().apply { put("AUDIO") })
+                        put("speechConfig", JSONObject().apply {
+                            put("voiceConfig", JSONObject().apply {
+                                put("prebuiltVoiceConfig", JSONObject().apply {
+                                    put("voiceName", voiceName)
                                 })
                             })
                         })
-                        put("systemInstruction", JSONObject().apply {
-                            put("parts", JSONArray().apply {
-                                put(JSONObject().apply { put("text", systemInstruction) })
-                            })
-                        })
-                        put("inputAudioTranscription", JSONObject())
-                        put("outputAudioTranscription", JSONObject())
-                        put("realtimeInputConfig", JSONObject().apply {
-                            put("automaticActivityDetection", JSONObject().apply {
-                                put("disabled", false)
-                                put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                                put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                                put("silenceDurationMs", 750)
-                            })
+                    })
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", systemInstruction) })
                         })
                     })
+                    put("inputAudioTranscription", JSONObject())
+                    put("outputAudioTranscription", JSONObject())
+                    put("realtimeInputConfig", JSONObject().apply {
+                        put("automaticActivityDetection", JSONObject().apply {
+                            put("disabled", false)
+                            put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                            put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                            put("prefixPaddingMs", 220)
+                            put("silenceDurationMs", 420)
+                        })
+                    })
+                    if (includeTools && toolsJson != null && toolsJson.length() > 0) {
+                        put("tools", toolsJson)
+                    }
                 }
+                val setupPayload = JSONObject().apply { put("setup", setupObj) }
                 ws.send(setupPayload.toString())
             }
 
@@ -306,7 +325,7 @@ class GeminiLiveClient {
                 if (closing.get()) return
                 Log.w(TAG, "Gemini Live failed on $modelId (http=${response?.code}): ${t.message}")
                 if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction)
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools)
                 } else {
                     stopInternal(notifyClosed = false)
                     listener?.onFallbackNeeded(t.message ?: "Live WebSocket error")
@@ -316,8 +335,11 @@ class GeminiLiveClient {
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (closing.get()) return
                 Log.i(TAG, "Gemini Live closed on $modelId (code=$code, reason=$reason)")
-                if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction)
+                if (!didCompleteSetup && includeTools && (code == 1007 || reason.contains("tool", true) || reason.contains("unknown", true))) {
+                    // Retry same model without tools if preview rejected schema
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = false)
+                } else if (!didCompleteSetup && index + 1 < models.size) {
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools = true)
                 } else {
                     stopInternal(notifyClosed = true)
                 }
@@ -332,15 +354,40 @@ class GeminiLiveClient {
             onSetupComplete()
             return
         }
+
+        // Handle real-time bidirectional tool calling (full Android phone control!)
+        root.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let { arr ->
+            val calls = mutableListOf<LiveToolCall>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                val name = obj.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                val argsMap = mutableMapOf<String, String>()
+                val argsObj = obj.optJSONObject("args")
+                if (argsObj != null) {
+                    val keys = argsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        argsMap[k] = argsObj.opt(k)?.toString().orEmpty()
+                    }
+                }
+                calls.add(LiveToolCall(id = id, name = name, args = argsMap))
+            }
+            if (calls.isNotEmpty()) {
+                Log.i(TAG, "Gemini Live requested tool calls: ${calls.map { it.name }}")
+                listener?.onToolCall(calls)
+            }
+            return
+        }
+
         val serverContent = root.optJSONObject("serverContent") ?: return
 
-        // Handle natural barge-in: user started talking while Tasfia was speaking
         if (serverContent.optBoolean("interrupted", false)) {
             flushPlayback()
             modelTurnBuffer.setLength(0)
         }
 
-        // Live transcription of what the USER said
         serverContent.optJSONObject("inputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let { chunk ->
             userTurnBuffer.append(chunk)
             val txt = userTurnBuffer.toString().trim()
@@ -350,7 +397,6 @@ class GeminiLiveClient {
             }
         }
 
-        // Live transcription of what TASFIA is saying
         serverContent.optJSONObject("outputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let { chunk ->
             modelTurnBuffer.append(chunk)
             val txt = modelTurnBuffer.toString().trim()
@@ -360,7 +406,6 @@ class GeminiLiveClient {
             }
         }
 
-        // Stream incoming 24kHz PCM female voice chunks straight to AudioTrack
         val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
         if (parts != null) {
             for (i in 0 until parts.length()) {
@@ -393,6 +438,27 @@ class GeminiLiveClient {
                 listener?.onTurnComplete(uTxt, aTxt)
             }
         }
+    }
+
+    fun sendToolResponses(responses: List<LiveToolResponse>) {
+        val ws = webSocket ?: return
+        if (!setupComplete.get() || responses.isEmpty()) return
+        val arr = JSONArray()
+        responses.forEach { r ->
+            arr.put(JSONObject().apply {
+                if (r.id.isNotBlank()) put("id", r.id)
+                put("name", r.name)
+                put("response", JSONObject().apply {
+                    put("result", r.result)
+                })
+            })
+        }
+        val payload = JSONObject().apply {
+            put("toolResponse", JSONObject().apply {
+                put("functionResponses", arr)
+            })
+        }
+        ws.send(payload.toString())
     }
 
     @SuppressLint("MissingPermission")
@@ -435,7 +501,7 @@ class GeminiLiveClient {
                     ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
                 }
             }
-            Log.i(TAG, "Gemini Live mic started (16kHz PCM, hardwareAEC=$hasHardwareAec)")
+            Log.i(TAG, "Gemini Live mic started (40ms 16kHz PCM, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
             try {
@@ -444,7 +510,6 @@ class GeminiLiveClient {
                     val read = record.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
 
-                    // Compute smooth RMS amplitude for the glowing voice orb
                     var sumSq = 0.0
                     val sampleCount = read / 2
                     for (i in 0 until sampleCount) {
@@ -454,10 +519,9 @@ class GeminiLiveClient {
                         sumSq += (sample.toDouble() * sample.toDouble())
                     }
                     val rms = if (sampleCount > 0) sqrt(sumSq / sampleCount) else 0.0
-                    _rmsLevel.value = ((rms - 120.0) / 3600.0).toFloat().coerceIn(0.04f, 1f)
+                    _rmsLevel.value = ((rms - 120.0) / 3400.0).toFloat().coerceIn(0.04f, 1f)
 
-                    // Avoid acoustic echo on budget devices without hardware AEC while Tasfia is speaking
-                    val recentlySpeaking = _isSpeaking.value || (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 260L
+                    val recentlySpeaking = _isSpeaking.value || (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 220L
                     if (!hasHardwareAec && recentlySpeaking) {
                         continue
                     }
@@ -487,7 +551,7 @@ class GeminiLiveClient {
                 OUTPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(4096)
+            ).coerceAtLeast(3840)
 
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -513,11 +577,11 @@ class GeminiLiveClient {
             try {
                 track.play()
                 while (isActive && !closing.get()) {
-                    val pcm = pcmOutQueue.poll(180, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(120, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
                         track.write(pcm, 0, pcm.size)
-                    } else if (_isSpeaking.value && (System.currentTimeMillis() - lastPlaybackByteTimeMs) > 380L) {
+                    } else if (_isSpeaking.value && (System.currentTimeMillis() - lastPlaybackByteTimeMs) > 300L) {
                         _isSpeaking.value = false
                         listener?.onAssistantSpeakingChanged(false)
                     }

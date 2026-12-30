@@ -237,8 +237,41 @@ class AndroidDeviceController(
         )
     }
 
+    fun openDownloads(): ToolExecutionResult {
+        val candidates = listOf(
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS),
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    android.provider.DocumentsContract.buildRootUri(
+                        "com.android.externalstorage.documents",
+                        "primary"
+                    ),
+                    android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                )
+            },
+            Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val launched = runCatching { context.startActivity(intent) }.isSuccess
+            if (launched) {
+                return ToolExecutionResult(
+                    toolName = "open_downloads",
+                    status = ExecutionStatus.OPENED,
+                    message = "Opened Downloads & browser download history. Tap any APK to install it."
+                )
+            }
+        }
+        return ToolExecutionResult(
+            toolName = "open_downloads",
+            status = ExecutionStatus.FAILED,
+            message = "Could not open Downloads folder on this device."
+        )
+    }
+
     fun openSettingsScreen(section: String): ToolExecutionResult {
-        val action = when (section.lowercase()) {
+        val key = section.lowercase().trim()
+        val action = when (key) {
             "wifi", "wi-fi", "internet" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
@@ -248,12 +281,17 @@ class AndroidDeviceController(
                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
             "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
             "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+            "apps", "applications", "manage_apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "security" -> Settings.ACTION_SECURITY_SETTINGS
+            "language", "locale" -> Settings.ACTION_LOCALE_SETTINGS
+            "date", "time" -> Settings.ACTION_DATE_SETTINGS
+            "network", "wireless" -> Settings.ACTION_WIRELESS_SETTINGS
             "permissions", "app_info", "app" -> {
                 val appIntent = Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:${context.packageName}")
                 ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                return startIntent(appIntent, "open_settings", "Opened Jarvis app permission settings.")
+                return startIntent(appIntent, "open_settings", "Opened TASFIA AI app permission settings.")
             }
             "airplane", "flight" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
             "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
@@ -261,26 +299,22 @@ class AndroidDeviceController(
             "data", "mobile_data", "cellular" -> Settings.ACTION_DATA_ROAMING_SETTINGS
             "battery_saver", "power_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             "developer", "dev_options" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
-            "unknown_apps", "install_apps" -> {
+            "unknown_apps", "unknown_sources", "install_apps" -> {
                 val unknownIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")
                 ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for Taspiya Ai.")
+                return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for TASFIA AI.")
             }
-            "downloads", "files" -> {
-                val dlIntent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                return startIntent(dlIntent, "open_settings", "Opened Downloads folder.")
-            }
+            "downloads", "files", "download" -> return openDownloads()
+            "main", "all", "settings", "general", "" -> Settings.ACTION_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         val intent = Intent(action).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-        val note = if (section.lowercase() in listOf("wifi", "wi-fi", "bluetooth", "airplane", "hotspot", "data")) {
+        val note = if (key in listOf("wifi", "wi-fi", "bluetooth", "airplane", "hotspot", "data")) {
             "Android restricts silent toggling of $section, so I opened official $section settings."
         } else {
-            "Opened Android $section settings."
+            "Opened Android ${section.ifBlank { "main" }} settings."
         }
         return startIntent(intent, "open_settings", note)
     }
@@ -298,12 +332,38 @@ class AndroidDeviceController(
             return ToolExecutionResult(
                 toolName = "install_apk",
                 status = ExecutionStatus.NEEDS_PERMISSION,
-                message = "Allow \"Install unknown apps\" for Taspiya Ai, then tap Install APK again for \"$displayName\"."
+                message = "Allow \"Install unknown apps\" for TASFIA AI, then pick \"$displayName\" again to install."
             )
         }
         return try {
+            val installUri = try {
+                val testIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(testIntent)
+                return ToolExecutionResult(
+                    toolName = "install_apk",
+                    status = ExecutionStatus.OPENED,
+                    message = "Opened Android Package Installer for \"$displayName\". Confirm Install on screen."
+                )
+            } catch (_: Exception) {
+                // Copy browser/document URI into app cache and serve via FileProvider
+                val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "pending_install.apk" }
+                val apkFile = java.io.File(context.cacheDir, "apk_install/$safeName").apply {
+                    parentFile?.mkdirs()
+                }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    apkFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Cannot read APK file stream.")
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    apkFile
+                )
+            }
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
+                setDataAndType(installUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(installIntent)
