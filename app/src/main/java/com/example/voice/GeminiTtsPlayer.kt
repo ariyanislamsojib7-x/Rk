@@ -23,8 +23,8 @@ private const val GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
 
 /**
  * Direct Gemini REST TTS client (no Firebase / no App Check).
- * Uses the user's own Gemini API key to synthesize natural human speech
- * with prebuilt voices (Leda, Aoede, Kore, Zephyr, Despina, Callirrhoe, Charon, Puck).
+ * Uses the user's own Gemini API key to synthesize natural human female speech
+ * (Leda, Aoede, Kore, Zephyr, Despina, Callirrhoe).
  */
 class GeminiTtsPlayer {
 
@@ -46,15 +46,13 @@ class GeminiTtsPlayer {
     ): Boolean {
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank() || text.isBlank()) return false
-        val safeVoice = voiceName.trim().ifBlank { "Aoede" }
+        val safeVoice = com.example.data.sanitizeFemaleGeminiVoice(voiceName)
         stop()
         cancelled = false
 
-        val candidateModels = (listOf(ttsModelId.trim().removePrefix("models/")) + listOf(
-            GEMINI_TTS_MODEL,
-            "gemini-2.5-pro-preview-tts",
-            "gemini-2.5-flash-tts"
-        )).filter { it.isNotBlank() }.distinct()
+        val candidateModels = (listOf(ttsModelId.trim().removePrefix("models/").ifBlank { GEMINI_TTS_MODEL }) + listOf(
+            GEMINI_TTS_MODEL
+        )).distinct()
 
         return try {
             val audioPair = withContext(Dispatchers.IO) {
@@ -119,10 +117,11 @@ class GeminiTtsPlayer {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 10_000
-            readTimeout = 18_000
+            connectTimeout = 5_000
+            readTimeout = 9_000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -178,16 +177,12 @@ class GeminiTtsPlayer {
         try {
             track.play()
             var offset = 0
-            val chunkSize = 4096
+            val chunkSize = 2048
             while (!cancelled && offset < pcmBytes.size) {
                 val count = (pcmBytes.size - offset).coerceAtMost(chunkSize)
                 val written = track.write(pcmBytes, offset, count)
                 if (written <= 0) break
                 offset += written
-            }
-            if (!cancelled) {
-                val durationMs = ((pcmBytes.size / 2L) * 1000L / sampleRateHz).coerceIn(50L, 400L)
-                runCatching { Thread.sleep(durationMs.coerceAtMost(120L)) }
             }
         } finally {
             runCatching { track.pause() }

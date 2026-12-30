@@ -512,7 +512,10 @@ class GeminiService {
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", if (thinkHarder) 4096 else 2048)
+                put("maxOutputTokens", if (thinkHarder) 4096 else 640)
+                if (!thinkHarder) {
+                    put("temperature", 0.4)
+                }
             })
         }
 

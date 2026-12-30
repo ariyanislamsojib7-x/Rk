@@ -220,6 +220,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _missingApiKeyWarning.value = null
     }
 
+    private fun hasVerifiedGeminiKey(): Boolean {
+        val s = settings.value
+        return s.customGeminiKey.isNotBlank() && s.geminiKeyVerified
+    }
+
     fun requireGeminiApiKey(showDialog: Boolean = true): Boolean {
         val s = settings.value
         val hasKey = s.customGeminiKey.isNotBlank()
@@ -744,11 +749,15 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun onAppForegrounded() {
         appInForeground = true
         ForegroundAssistantService.setPaused(true)
+        if (!hasVerifiedGeminiKey()) {
+            if (_handsFreeActive.value) stopHandsFreeSession()
+            return
+        }
         if (_handsFreeActive.value && _phase.value == AssistantPhase.IDLE && !isSpeaking.value) {
             listenRetryJob?.cancel()
             listenRetryJob = viewModelScope.launch {
-                delay(420L)
-                if (appInForeground && _handsFreeActive.value && _phase.value == AssistantPhase.IDLE && !isSpeaking.value) {
+                delay(120L)
+                if (appInForeground && hasVerifiedGeminiKey() && _handsFreeActive.value && _phase.value == AssistantPhase.IDLE && !isSpeaking.value) {
                     listenNextTurn()
                 }
             }
@@ -759,16 +768,19 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         appInForeground = false
         listenRetryJob?.cancel()
         voiceService.stopListening()
-        if (_handsFreeActive.value || settings.value.backgroundListeningEnabled) {
+        if (hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
             ForegroundAssistantService.setPaused(false)
+        } else {
+            ForegroundAssistantService.setPaused(true)
         }
     }
 
     fun handleBackgroundWakeUtterance(heard: String) {
+        if (!hasVerifiedGeminiKey()) return
         val cleaned = heard.trim()
         if (cleaned.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (cleaned.equals(lastWakeText, ignoreCase = true) && now - lastWakeTimeMs < 2500L) {
+        if (cleaned.equals(lastWakeText, ignoreCase = true) && now - lastWakeTimeMs < 1800L) {
             return
         }
         lastWakeText = cleaned
@@ -839,8 +851,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
         }
-        if (_handsFreeActive.value && appInForeground) {
-            scheduleNextListen(280L)
+        if (_handsFreeActive.value && appInForeground && hasVerifiedGeminiKey()) {
+            scheduleNextListen(60L)
         }
     }
 
@@ -903,6 +915,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVoiceCommand() {
+        if (!requireGeminiApiKey()) return
         if (!_handsFreeActive.value) {
             startHandsFreeSession()
         } else {
@@ -912,9 +925,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleNextListen(delayMs: Long) {
         listenRetryJob?.cancel()
+        if (!hasVerifiedGeminiKey()) return
         listenRetryJob = viewModelScope.launch {
             delay(delayMs)
-            val shouldContinue = _handsFreeActive.value || sessionContinuousActive
+            val shouldContinue = (_handsFreeActive.value || sessionContinuousActive) && hasVerifiedGeminiKey()
             if (shouldContinue && appInForeground &&
                 _phase.value != AssistantPhase.THINKING &&
                 _phase.value != AssistantPhase.EXECUTING &&
@@ -927,6 +941,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     private fun listenNextTurn() {
+        if (!requireGeminiApiKey()) {
+            stopHandsFreeSession()
+            return
+        }
         if (!permissionManager.hasMicrophone()) {
             stopHandsFreeSession()
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
@@ -966,11 +984,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 } else if (_handsFreeActive.value || sessionContinuousActive) {
                     val backoffMs = when (code) {
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                        SpeechRecognizer.ERROR_CLIENT -> 1200L
+                        SpeechRecognizer.ERROR_CLIENT -> 600L
                         SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 1500L
-                        SpeechRecognizer.ERROR_AUDIO -> 900L
-                        else -> 350L
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 900L
+                        SpeechRecognizer.ERROR_AUDIO -> 500L
+                        else -> 80L
                     }
                     _phase.value = AssistantPhase.IDLE
                     _activeStatusLine.value = ""
@@ -989,16 +1007,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun speakMessageAloud(text: String, languageHint: String = "bn") {
-        val s = settings.value
-        val hasVoiceKey = if (s.voiceProvider == VoiceProviderMode.ELEVENLABS) {
-            s.elevenLabsApiKey.isNotBlank() || (s.customGeminiKey.isNotBlank() && s.geminiKeyVerified)
-        } else {
-            s.customGeminiKey.isNotBlank() && s.geminiKeyVerified
-        }
-        if (!hasVoiceKey) {
-            requireGeminiApiKey()
-            return
-        }
+        if (!requireGeminiApiKey()) return
         speakWithPreferredEngine(
             text = text,
             preferBengali = languageHint == "bn" || containsBengali(text),
@@ -1037,23 +1046,23 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _phase.value = AssistantPhase.THINKING
             _activeStatusLine.value = "Analyzing request with Gemini…"
 
-            conversationDao.insert(
-                ConversationMessageEntity(
-                    role = "user",
-                    text = displayPrompt,
-                    language = if (containsBengali(displayPrompt)) "bn" else "en"
-                )
-            )
-
             val currentSettings = settings.value
-            val (approvedMemories, freshTelemetry, recentDb) = withContext(Dispatchers.IO) {
-                Triple(
+            val cachedTelemetry = _telemetry.value
+            // Insert user message and read recent history + memories in parallel without slow device polling
+            val (approvedMemories, recentDb) = withContext(Dispatchers.IO) {
+                conversationDao.insert(
+                    ConversationMessageEntity(
+                        role = "user",
+                        text = displayPrompt,
+                        language = if (containsBengali(displayPrompt)) "bn" else "en"
+                    )
+                )
+                Pair(
                     memoryManager.getApprovedSnapshot(),
-                    deviceController.collectQuickTelemetry(_telemetry.value.installedAppCount),
-                    conversationDao.getRecentMessages(6).reversed().dropLast(1)
+                    conversationDao.getRecentMessages(4).reversed().dropLast(1)
                 )
             }
-            _telemetry.value = freshTelemetry
+            val freshTelemetry = cachedTelemetry
 
             val cleanedDb = recentDb.filter { msg ->
                 msg.role != "system" &&
@@ -1531,6 +1540,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun toggleForegroundWakeService(enable: Boolean) {
         viewModelScope.launch {
             if (enable) {
+                if (!requireGeminiApiKey()) return@launch
                 if (!permissionManager.hasMicrophone()) {
                     _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
                     return@launch
@@ -1575,21 +1585,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun testAssistantVoice() {
+        if (!requireGeminiApiKey()) return
         val s = settings.value
-        if (s.voiceProvider == VoiceProviderMode.ELEVENLABS) {
-            if (s.elevenLabsApiKey.isBlank() && !(s.customGeminiKey.isNotBlank() && s.geminiKeyVerified)) {
-                requireGeminiApiKey()
-                return
-            }
-        } else if (s.voiceProvider == VoiceProviderMode.GEMINI_VOICE && !requireGeminiApiKey()) {
-            return
-        }
-        val sample = if (s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale) {
-            "নমস্কার! আমি ${s.assistantName}, আপনার ব্যক্তিগত সহকারী। বলুন, আমি আপনাকে কীভাবে সাহায্য করতে পারি?"
+        val sample = if (s.languageMode == LanguageMode.ENGLISH) {
+            "Hello! I am ${s.assistantName}, ready in my female voice."
         } else {
-            "Systems online. I am ${s.assistantName}, ready for your command."
+            "নমস্কার! আমি ${s.assistantName}, আপনার ব্যক্তিগত সহকারী। বলুন, আমি আপনাকে কীভাবে সাহায্য করতে পারি?"
         }
-        val preferBn = s.languageMode == LanguageMode.BENGALI || s.voiceStyle.preferFemale
+        val preferBn = s.languageMode != LanguageMode.ENGLISH
         speakWithPreferredEngine(
             text = sample,
             preferBengali = preferBn,
@@ -1598,12 +1601,17 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     private fun speakIfEnabled(text: String, languageHint: String, autoListenAfter: Boolean) {
+        if (!hasVerifiedGeminiKey()) {
+            stopAllSpeech()
+            _phase.value = AssistantPhase.IDLE
+            return
+        }
         val s = settings.value
         if (!s.autoSpeakResponses) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
             if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(260L)
+                scheduleNextListen(60L)
             }
             return
         }
@@ -1619,6 +1627,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         preferBengali: Boolean,
         autoListenAfter: Boolean
     ) {
+        if (!hasVerifiedGeminiKey()) {
+            stopAllSpeech()
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = MISSING_GEMINI_API_KEY_ERROR
+            return
+        }
         val s = settings.value
         stopAllSpeech()
         ForegroundAssistantService.setPaused(true)
@@ -1629,16 +1643,20 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _geminiSpeaking.value = false
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
-            if (!appInForeground && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+            if (!appInForeground && hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
                 ForegroundAssistantService.setPaused(false)
-            } else if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(280L)
+            } else if (autoListenAfter && hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
+                scheduleNextListen(60L)
             }
         }
 
         val useElevenLabs = s.voiceProvider == VoiceProviderMode.ELEVENLABS && s.elevenLabsApiKey.isNotBlank()
-        val preferFemaleVoice = !s.voiceStyle.name.contains("MALE", ignoreCase = true)
-        val geminiVoice = s.selectedGeminiVoiceName.ifBlank { s.voiceStyle.geminiVoiceName.ifBlank { "Aoede" } }
+        // Always enforce female voice across every engine
+        val geminiVoice = com.example.data.sanitizeFemaleGeminiVoice(
+            s.selectedGeminiVoiceName.ifBlank { s.voiceStyle.geminiVoiceName }
+        )
+        // Instant zero-lag local female TTS when instantVoiceMode is ON and a female local voice exists
+        val canSpeakLocalFemaleInstantly = s.instantVoiceMode && ttsManager.hasFemaleVoiceFor(preferBengali)
 
         when {
             useElevenLabs -> {
@@ -1653,16 +1671,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         onComplete = { onDone() }
                     )
                     if (!played) {
-                        val gPlayed = if (s.customGeminiKey.isNotBlank() && s.geminiKeyVerified) {
-                            geminiTtsPlayer.synthesizeAndPlay(
-                                apiKey = s.customGeminiKey,
-                                text = text,
-                                voiceName = geminiVoice,
-                                ttsModelId = s.geminiTtsModelId,
-                                onStart = { _geminiSpeaking.value = true },
-                                onComplete = { onDone() }
-                            )
-                        } else false
+                        val gPlayed = geminiTtsPlayer.synthesizeAndPlay(
+                            apiKey = s.customGeminiKey,
+                            text = text,
+                            voiceName = geminiVoice,
+                            ttsModelId = s.geminiTtsModelId,
+                            onStart = { _geminiSpeaking.value = true },
+                            onComplete = { onDone() }
+                        )
                         if (!gPlayed) {
                             _geminiSpeaking.value = false
                             ttsManager.speak(
@@ -1670,7 +1686,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                                 rate = s.ttsRate,
                                 pitch = s.ttsPitch,
                                 preferBengali = preferBengali,
-                                preferFemale = preferFemaleVoice,
+                                preferFemale = true,
                                 preferredVoiceName = s.preferredVoiceName,
                                 onDone = onDone
                             )
@@ -1678,7 +1694,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            s.voiceProvider != VoiceProviderMode.DEVICE_TTS && s.customGeminiKey.isNotBlank() && s.geminiKeyVerified -> {
+            s.voiceProvider == VoiceProviderMode.DEVICE_TTS || canSpeakLocalFemaleInstantly -> {
+                ttsManager.speak(
+                    text = text,
+                    rate = s.ttsRate.coerceAtLeast(1.0f),
+                    pitch = s.ttsPitch,
+                    preferBengali = preferBengali,
+                    preferFemale = true,
+                    preferredVoiceName = s.preferredVoiceName,
+                    onDone = onDone
+                )
+            }
+            else -> {
                 _geminiSpeaking.value = true
                 ttsJob = viewModelScope.launch {
                     val played = geminiTtsPlayer.synthesizeAndPlay(
@@ -1696,23 +1723,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                             rate = s.ttsRate,
                             pitch = s.ttsPitch,
                             preferBengali = preferBengali,
-                            preferFemale = preferFemaleVoice,
+                            preferFemale = true,
                             preferredVoiceName = s.preferredVoiceName,
                             onDone = onDone
                         )
                     }
                 }
-            }
-            else -> {
-                ttsManager.speak(
-                    text = text,
-                    rate = s.ttsRate,
-                    pitch = s.ttsPitch,
-                    preferBengali = preferBengali,
-                    preferFemale = preferFemaleVoice,
-                    preferredVoiceName = s.preferredVoiceName,
-                    onDone = onDone
-                )
             }
         }
     }
@@ -1808,6 +1824,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateGeminiApiKeyAndConnect(apiKey: String) = viewModelScope.launch {
         val clean = apiKey.trim()
         if (clean.isBlank()) {
+            stopHandsFreeSession()
             settingsManager.clearGeminiVerification(clearKey = true)
             _apiTestStatus.value = "API key cleared."
             _apiTestError.value = null
@@ -1840,6 +1857,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _apiTestStatus.value = "✓ Connected! Auto-selected: ${result.activeModelId} (${result.availableModels.size} models detected)."
             _apiTestError.value = null
         } else {
+            stopHandsFreeSession()
             settingsManager.clearGeminiVerification(clearKey = true)
             val err = result.errorMessage ?: "Invalid Gemini API key. Connection failed."
             _apiTestStatus.value = ""
@@ -1937,6 +1955,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 _visionError.value = null
                 _apiTestStatus.value = "✓ Connected! Active model: ${result.activeModelId} (${result.availableModels.size} models detected)."
             } else {
+                stopHandsFreeSession()
                 settingsManager.clearGeminiVerification(clearKey = true)
                 _apiTestStatus.value = ""
                 _apiTestError.value = "FAILED: ${result.errorMessage ?: "Gemini key verification failed."}"
@@ -2135,18 +2154,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             val s = settings.value
             ttsManager.speak(
                 text = displayText,
-                rate = s.ttsRate,
+                rate = s.ttsRate.coerceAtLeast(1.0f),
                 pitch = s.ttsPitch,
                 preferBengali = isBn || containsBengali(displayText),
-                preferFemale = !s.voiceStyle.name.contains("MALE", ignoreCase = true),
+                preferFemale = true,
                 preferredVoiceName = s.preferredVoiceName,
                 onDone = {
                     _phase.value = AssistantPhase.IDLE
                     _activeStatusLine.value = ""
-                    if (!appInForeground && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+                    if (!appInForeground && hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
                         ForegroundAssistantService.setPaused(false)
-                    } else if (_handsFreeActive.value || sessionContinuousActive) {
-                        scheduleNextListen(220L)
+                    } else if (hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
+                        scheduleNextListen(60L)
                     }
                 }
             )

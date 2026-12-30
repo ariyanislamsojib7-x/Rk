@@ -77,8 +77,9 @@ class TextToSpeechManager(context: Context) {
         val parsed = raw
             .filter { voice ->
                 val lang = voice.locale?.language.orEmpty()
-                (lang == "bn" || lang == "en") &&
-                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+                (lang == "bn" || lang == "en" || lang == "hi" || lang == "ar" || lang == "ne") &&
+                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true &&
+                    !isMaleVoiceHint(voice.name)
             }
             .sortedWith(
                 compareByDescending<Voice> { it.locale?.language == "bn" }
@@ -94,7 +95,7 @@ class TextToSpeechManager(context: Context) {
                     .replace("-local", "")
                     .replace("-network", "")
                     .uppercase()
-                val badge = if (female) "Female" else if (isMaleVoiceHint(voice.name)) "Male" else "Voice"
+                val badge = if (female) "Female" else "Tuned Female"
                 VoiceInfo(
                     name = voice.name,
                     label = "$tag • $shortCode ($badge)",
@@ -108,12 +109,24 @@ class TextToSpeechManager(context: Context) {
         _availableVoices.value = parsed
     }
 
+    fun hasFemaleVoiceFor(preferBengali: Boolean): Boolean {
+        val engine = tts ?: return false
+        if (!isReady) return false
+        val targetLang = if (preferBengali) "bn" else "en"
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        return voices.any { v ->
+            v.locale?.language == targetLang &&
+                v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true &&
+                isFemaleVoiceHint(v.name)
+        }
+    }
+
     fun speak(
         text: String,
-        rate: Float = 0.98f,
+        rate: Float = 1.04f,
         pitch: Float = 1.0f,
         preferBengali: Boolean = false,
-        preferFemale: Boolean = false,
+        preferFemale: Boolean = true,
         preferredVoiceName: String = "",
         onDone: (() -> Unit)? = null
     ) {
@@ -154,13 +167,14 @@ class TextToSpeechManager(context: Context) {
             }
         }
 
-        val adjustedPitch = if (preferFemale && !matchedFemale) {
-            (pitch * 1.12f).coerceIn(0.75f, 1.38f)
-        } else {
-            pitch.coerceIn(0.7f, 1.4f)
+        val enforceFemale = true
+        val adjustedPitch = when {
+            matchedFemale -> pitch.coerceIn(0.85f, 1.38f)
+            chosenVoice != null && isMaleVoiceHint(chosenVoice.name) -> (pitch * 1.24f).coerceIn(1.12f, 1.38f)
+            else -> (pitch * 1.14f).coerceIn(1.02f, 1.38f)
         }
-        engine.setSpeechRate(rate.coerceIn(0.6f, 1.5f))
-        engine.setPitch(adjustedPitch)
+        engine.setSpeechRate(rate.coerceIn(0.75f, 1.5f))
+        engine.setPitch(if (enforceFemale) adjustedPitch else pitch.coerceIn(0.7f, 1.4f))
 
         onCompleteCallback = onDone
         val utteranceId = UUID.randomUUID().toString()
@@ -181,7 +195,9 @@ class TextToSpeechManager(context: Context) {
         val targetLang = targetLocale.language
         if (preferredVoiceName.isNotBlank()) {
             val manual = voices.firstOrNull {
-                it.name == preferredVoiceName && it.locale?.language == targetLang
+                it.name == preferredVoiceName &&
+                    it.locale?.language == targetLang &&
+                    !isMaleVoiceHint(it.name)
             }
             if (manual != null) return manual
         }
@@ -191,16 +207,12 @@ class TextToSpeechManager(context: Context) {
 
         return candidates.maxByOrNull { voice ->
             var score = 0
-            // Prefer exact region match (e.g., bn-BD over bn-IN when requested)
             if (voice.locale?.country.equals(targetLocale.country, ignoreCase = true)) score += 12
-            // Prefer offline/local voices for instant, zero-latency replies
             if (!voice.isNetworkConnectionRequired) score += 20
-            // Prefer higher audio synthesis quality
             score += (voice.quality / 100)
-            if (preferFemale) {
-                if (isFemaleVoiceHint(voice.name)) score += 50
-                if (isMaleVoiceHint(voice.name)) score -= 35
-            }
+            // Always strictly prefer female voices and exclude male voices
+            if (isFemaleVoiceHint(voice.name)) score += 200
+            if (isMaleVoiceHint(voice.name)) score -= 1000
             score
         }
     }

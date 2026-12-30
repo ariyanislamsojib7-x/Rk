@@ -30,11 +30,7 @@ class TaskPlanner(private val toolRegistry: ToolRegistry) {
         if (settings.customInstructions.isNotBlank()) {
             appendLine("USER INSTRUCTIONS: ${settings.customInstructions}")
         }
-        if (settings.voiceStyle.preferFemale) {
-            appendLine("VOICE: Always respond in graceful, polite, articulate, pure standard Bengali (শুদ্ধ ও মার্জিত প্রমিত বাংলা) or crisp professional English—matching Google Gemini's warm, polished female voice tone. Keep spokenReply brief (1-2 smooth natural sentences) for instant speech.")
-        } else {
-            appendLine("VOICE: Always respond in pure standard Bengali or crisp English. Keep spokenReply brief (1-2 crisp sentences) for instant voice playback.")
-        }
+        appendLine("VOICE: Always respond strictly in a graceful, sweet, warm, natural female voice persona (মার্জিত ও মিষ্টি মেয়ে কণ্ঠের ধরনে শুদ্ধ বাংলা অথবা সাবলীল ইংরেজি). Keep spokenReply very short (1 crisp natural sentence) so voice plays instantly with zero delay.")
         appendLine("RULES: Reply ultra-fast & concisely (1 short sentence). Never claim messages sent; say prepared/opened. Never bypass passwords/OTP/CAPTCHA/payments. You have full hands-free control via Accessibility (tap, long-press, swipe, scroll, type, press_enter_or_send, lock_screen, screenshot, power_dialog, split_screen) and Device APIs (flashlight, volume, brightness, ringer mode, apps, calls, media). For restricted OS toggles (Wi-Fi/BT/airplane) call open_settings & explain briefly. Set requiresConfirmation=true for call_phone, prepare_whatsapp, prepare_sms, prepare_email, screen_tap, screen_type, save_memory. If ambiguous, ask briefly. Use only listed tools. Put lasting user preferences in memorySuggestionCategory/Content.")
         appendLine("CTX: bat=${telemetry.batteryPercent}%(${if (telemetry.isCharging) "chg" else "dis"}), net=${telemetry.networkType}, os=${telemetry.androidVersion}, a11y=$accessibilityConnected, contacts=$hasContactsPermission, call=$hasCallPermission, img=$hasAttachedImage")
         if (memories.isNotEmpty()) {

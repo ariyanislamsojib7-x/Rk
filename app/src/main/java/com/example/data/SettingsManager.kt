@@ -74,21 +74,25 @@ enum class TasfiaPose(val index: Int, val label: String, val moodTag: String) {
     }
 }
 
+val FEMALE_GEMINI_VOICE_NAMES = GEMINI_PREBUILT_VOICES.map { it.first }.toSet()
+
+fun sanitizeFemaleGeminiVoice(name: String): String {
+    val clean = name.trim()
+    return FEMALE_GEMINI_VOICE_NAMES.firstOrNull { it.equals(clean, ignoreCase = true) } ?: "Aoede"
+}
+
 enum class VoiceStyle(
     val label: String,
     val defaultRate: Float,
     val defaultPitch: Float,
-    val preferFemale: Boolean = false,
-    val geminiVoiceName: String = ""
+    val preferFemale: Boolean = true,
+    val geminiVoiceName: String = "Aoede"
 ) {
-    CALM("Calm Companion", 0.96f, 0.96f),
-    CRISP("Tactical Crisp", 1.08f, 1.0f),
-    WARM("Warm Natural", 0.92f, 1.04f),
-    FEMALE_PRO("Professional Female (মেয়ে কণ্ঠ)", 1.02f, 1.06f, preferFemale = true),
     GEMINI_FEMALE("Gemini Aoede (রিয়েল মেয়ে)", 1.0f, 1.0f, preferFemale = true, geminiVoiceName = "Aoede"),
     GEMINI_FEMALE_WARM("Gemini Kore (নরম মেয়ে)", 1.0f, 1.0f, preferFemale = true, geminiVoiceName = "Kore"),
-    GEMINI_MALE("Gemini Charon (রিয়েল ছেলে)", 1.0f, 1.0f, preferFemale = false, geminiVoiceName = "Charon"),
-    GEMINI_MALE_FRIENDLY("Gemini Puck (স্বাভাবিক ছেলে)", 1.0f, 1.0f, preferFemale = false, geminiVoiceName = "Puck")
+    GEMINI_FEMALE_BRIGHT("Gemini Zephyr (মিষ্টি মেয়ে)", 1.02f, 1.02f, preferFemale = true, geminiVoiceName = "Zephyr"),
+    GEMINI_FEMALE_CLEAR("Gemini Leda (স্পষ্ট মেয়ে)", 1.0f, 1.0f, preferFemale = true, geminiVoiceName = "Leda"),
+    FEMALE_PRO("Smart Female (ফাস্ট মেয়ে কণ্ঠ)", 1.04f, 1.08f, preferFemale = true, geminiVoiceName = "Aoede")
 }
 
 enum class ListeningMode(val label: String, val description: String) {
@@ -300,12 +304,8 @@ class SettingsManager(private val context: Context) {
                 LanguageMode.valueOf(prefs[Keys.LANGUAGE_MODE] ?: d.languageMode.name)
             }.getOrDefault(d.languageMode),
             voiceStyle = runCatching {
-                val saved = VoiceStyle.valueOf(prefs[Keys.VOICE_STYLE] ?: d.voiceStyle.name)
-                if (saved == VoiceStyle.CALM || saved == VoiceStyle.CRISP || saved == VoiceStyle.WARM) {
-                    VoiceStyle.GEMINI_FEMALE
-                } else {
-                    saved
-                }
+                val rawStyle = prefs[Keys.VOICE_STYLE] ?: d.voiceStyle.name
+                VoiceStyle.entries.firstOrNull { it.name == rawStyle } ?: VoiceStyle.GEMINI_FEMALE
             }.getOrDefault(VoiceStyle.GEMINI_FEMALE),
             voiceProvider = runCatching {
                 VoiceProviderMode.valueOf(prefs[Keys.VOICE_PROVIDER] ?: d.voiceProvider.name)
@@ -378,7 +378,7 @@ class SettingsManager(private val context: Context) {
             elevenLabsApiKey = prefs[Keys.ELEVEN_KEY] ?: "",
             elevenLabsVoiceId = prefs[Keys.ELEVEN_VOICE] ?: d.elevenLabsVoiceId,
             elevenLabsModelId = prefs[Keys.ELEVEN_MODEL] ?: d.elevenLabsModelId,
-            selectedGeminiVoiceName = prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName,
+            selectedGeminiVoiceName = sanitizeFemaleGeminiVoice(prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName),
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             geminiKeyVerified = prefs[Keys.GEMINI_KEY_VERIFIED] ?: false,
             detectedGeminiModels = prefs[Keys.GEMINI_DETECTED_MODELS] ?: "",
@@ -506,7 +506,7 @@ class SettingsManager(private val context: Context) {
     suspend fun updateElevenLabsApiKey(key: String) = editString(Keys.ELEVEN_KEY, key.trim())
     suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
     suspend fun updateElevenLabsModelId(modelId: String) = editString(Keys.ELEVEN_MODEL, modelId.trim().ifEmpty { "eleven_v3" })
-    suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, name.trim().ifEmpty { "Aoede" })
+    suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, sanitizeFemaleGeminiVoice(name))
     suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().removePrefix("models/").ifEmpty { "gemini-3.8-flash" })
     suspend fun saveVerifiedGeminiSession(
         apiKey: String,
