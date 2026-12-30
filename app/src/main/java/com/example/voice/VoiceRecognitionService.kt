@@ -89,7 +89,6 @@ class VoiceRecognitionService(private val context: Context) {
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    // Normalize roughly -2..10 dB to 0..1 for waveform animation
                     val normalized = ((rmsdB + 2f) / 12f).coerceIn(0.04f, 1f)
                     _rmsLevel.value = normalized
                 }
@@ -98,7 +97,7 @@ class VoiceRecognitionService(private val context: Context) {
 
                 override fun onEndOfSpeech() {
                     _rmsLevel.value = 0f
-                    // Safety watchdog: some OEM recognizers stall after onEndOfSpeech without calling onResults
+                    // Snappy safety watchdog: delivers captured speech right away if OEM stalls after endOfSpeech
                     cancelWatchdog()
                     val watchdog = Runnable {
                         if (!deliveredResult && bestPartialText.length >= 2) {
@@ -106,7 +105,7 @@ class VoiceRecognitionService(private val context: Context) {
                         }
                     }
                     endOfSpeechWatchdog = watchdog
-                    mainHandler.postDelayed(watchdog, 2400L)
+                    mainHandler.postDelayed(watchdog, 1100L)
                 }
 
                 override fun onError(error: Int) {
@@ -140,13 +139,7 @@ class VoiceRecognitionService(private val context: Context) {
                         ?.firstOrNull { it.isNotBlank() }
                         ?.trim()
                         .orEmpty()
-                    // Prefer whichever captured more complete words (full final result vs accumulated partial)
-                    val chosen = when {
-                        recognized.isNotEmpty() && recognized.length >= bestPartialText.length -> recognized
-                        recognized.isNotEmpty() -> recognized
-                        bestPartialText.isNotBlank() -> bestPartialText
-                        else -> ""
-                    }
+                    val chosen = chooseFullestTranscript(bestPartialText, recognized)
                     if (chosen.isNotEmpty()) {
                         deliverFinalOnce(chosen)
                     } else {
@@ -162,10 +155,7 @@ class VoiceRecognitionService(private val context: Context) {
                         ?.trim()
                         .orEmpty()
                     if (partial.isNotEmpty()) {
-                        // Keep the fuller utterance so a short trailing flicker never truncates the user's sentence
-                        if (partial.length >= bestPartialText.length || !bestPartialText.startsWith(partial, ignoreCase = true)) {
-                            bestPartialText = partial
-                        }
+                        bestPartialText = mergePartialTranscript(bestPartialText, partial)
                         _partialText.value = bestPartialText
                     }
                 }
@@ -181,10 +171,11 @@ class VoiceRecognitionService(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                // Full-sentence natural pause thresholds so Tasfia listens completely without cutting off mid-breath
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1150L)
+                // Generous continuous-speech pause thresholds so full sentences never get cut off mid-breath,
+                // paired with fast 1100ms endOfSpeech watchdog for immediate reply once speaking stops.
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1900L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
             }
             runCatching {
                 recognizer.startListening(intent)
@@ -192,6 +183,65 @@ class VoiceRecognitionService(private val context: Context) {
                 val msg = err.localizedMessage ?: "Failed to start microphone listening."
                 deliverErrorOnce(SpeechRecognizer.ERROR_CLIENT, msg)
             }
+        }
+    }
+
+    /**
+     * Never discards opening words if Android emits a rolling/segmented partial update.
+     * Merges overlapping suffix-prefix clauses seamlessly so the entire continuous sentence is preserved.
+     */
+    private fun mergePartialTranscript(existing: String, incoming: String): String {
+        val prev = existing.trim()
+        val next = incoming.trim()
+        if (prev.isEmpty()) return next
+        if (next.isEmpty()) return prev
+        if (next.equals(prev, ignoreCase = true)) return next
+        // Normal progressive extension
+        if (next.startsWith(prev, ignoreCase = true) || next.contains(prev, ignoreCase = true)) {
+            return next
+        }
+        // Short flicker backward — keep the fuller existing transcript
+        if (prev.startsWith(next, ignoreCase = true) || prev.contains(next, ignoreCase = true)) {
+            return prev
+        }
+        // Check suffix-prefix word overlap (rolling recognizer window)
+        val prevWords = prev.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val nextWords = next.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val maxOverlap = minOf(prevWords.size, nextWords.size)
+        for (overlap in maxOverlap downTo 1) {
+            var matches = true
+            for (i in 0 until overlap) {
+                if (!prevWords[prevWords.size - overlap + i].equals(nextWords[i], ignoreCase = true)) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) {
+                val tail = nextWords.drop(overlap)
+                return (prevWords + tail).joinToString(" ")
+            }
+        }
+        // If Google corrected the whole utterance with equal/more words, take the newer one;
+        // if incoming is much shorter without overlap, keep existing so opening words aren't lost.
+        return if (nextWords.size >= prevWords.size) next else prev
+    }
+
+    private fun chooseFullestTranscript(bestPartial: String, finalResult: String): String {
+        val partial = bestPartial.trim()
+        val final = finalResult.trim()
+        if (final.isEmpty()) return partial
+        if (partial.isEmpty()) return final
+        // If final result is a clean superset or roughly full length, trust Google's punctuated final text
+        if (final.length >= partial.length || final.contains(partial, ignoreCase = true)) {
+            return final
+        }
+        // If final result clearly truncated the start/middle of what was captured in partial, preserve the full sentence!
+        val partialWords = partial.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val finalWords = final.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return if (partialWords.size > finalWords.size + 1) {
+            partial
+        } else {
+            final
         }
     }
 

@@ -1564,7 +1564,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val s = settings.value
-                val localeTag = if (s.languageMode == LanguageMode.ENGLISH) "en-US" else "bn-BD"
+                val localeTag = when (s.languageMode) {
+                    LanguageMode.BENGALI -> "bn-BD"
+                    LanguageMode.ENGLISH -> "en-US"
+                    LanguageMode.ARABIC -> "ar-SA"
+                    LanguageMode.HINDI -> "hi-IN"
+                    LanguageMode.NEPALI -> "ne-NP"
+                    LanguageMode.AUTO -> "bn-BD"
+                }
                 ForegroundAssistantService.start(
                     context = appContext,
                     assistantName = s.assistantName,
@@ -1653,10 +1660,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         _phase.value = AssistantPhase.SPEAKING
         _activeStatusLine.value = ""
 
-        val onDone: () -> Unit = {
+        val onDone: (preserveStatus: Boolean) -> Unit = { preserveStatus ->
             _geminiSpeaking.value = false
             _phase.value = AssistantPhase.IDLE
-            _activeStatusLine.value = ""
+            if (!preserveStatus) {
+                _activeStatusLine.value = ""
+            }
             if (!appInForeground && hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
                 ForegroundAssistantService.setPaused(false)
             } else if (autoListenAfter && hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
@@ -1680,7 +1689,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         voiceId = s.elevenLabsVoiceId,
                         modelId = s.elevenLabsModelId,
                         onStart = { _geminiSpeaking.value = true },
-                        onComplete = { onDone() }
+                        onComplete = { onDone(false) }
                     )
                     if (!played) {
                         val gPlayed = geminiTtsPlayer.synthesizeAndPlay(
@@ -1689,36 +1698,31 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                             voiceName = geminiVoice,
                             ttsModelId = s.geminiTtsModelId,
                             onStart = { _geminiSpeaking.value = true },
-                            onComplete = { onDone() }
+                            onComplete = { onDone(false) }
                         )
                         if (!gPlayed) {
                             _geminiSpeaking.value = false
-                            ttsManager.speak(
+                            val localOk = ttsManager.hasFemaleVoiceFor(preferBengali) && ttsManager.speak(
                                 text = text,
                                 rate = s.ttsRate,
                                 pitch = s.ttsPitch,
                                 preferBengali = preferBengali,
                                 preferFemale = true,
                                 preferredVoiceName = s.preferredVoiceName,
-                                onDone = onDone
+                                onDone = { onDone(false) }
                             )
+                            if (!localOk) {
+                                _activeStatusLine.value = geminiTtsPlayer.lastError?.let { "Voice retry needed ($it)" }
+                                    ?: "Voice temporarily busy. Please try again."
+                                onDone(true)
+                            }
                         }
                     }
                 }
             }
-            s.voiceProvider == VoiceProviderMode.DEVICE_TTS -> {
-                ttsManager.speak(
-                    text = text,
-                    rate = s.ttsRate.coerceAtLeast(1.0f),
-                    pitch = s.ttsPitch,
-                    preferBengali = preferBengali,
-                    preferFemale = true,
-                    preferredVoiceName = s.preferredVoiceName,
-                    onDone = onDone
-                )
-            }
             else -> {
-                // Default: ALWAYS synthesize with Google Gemini's real human female voice (Aoede)
+                // ALWAYS synthesize with Google Gemini's real human female voice (Aoede / Kore / Zephyr / Leda).
+                // Never fall back to a male or unverified Android system voice.
                 _geminiSpeaking.value = true
                 ttsJob = viewModelScope.launch {
                     val played = geminiTtsPlayer.synthesizeAndPlay(
@@ -1727,19 +1731,25 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         voiceName = geminiVoice,
                         ttsModelId = s.geminiTtsModelId,
                         onStart = { _geminiSpeaking.value = true },
-                        onComplete = { onDone() }
+                        onComplete = { onDone(false) }
                     )
                     if (!played) {
                         _geminiSpeaking.value = false
-                        ttsManager.speak(
+                        val localOk = ttsManager.hasFemaleVoiceFor(preferBengali) && ttsManager.speak(
                             text = text,
                             rate = s.ttsRate,
                             pitch = s.ttsPitch,
                             preferBengali = preferBengali,
                             preferFemale = true,
                             preferredVoiceName = s.preferredVoiceName,
-                            onDone = onDone
+                            onDone = { onDone(false) }
                         )
+                        if (!localOk) {
+                            Log.w(TAG, "Gemini female TTS unavailable (${geminiTtsPlayer.lastError}); refused male fallback.")
+                            _activeStatusLine.value = geminiTtsPlayer.lastError?.let { "Voice retry needed ($it)" }
+                                ?: "Gemini voice busy. Please try again."
+                            onDone(true)
+                        }
                     }
                 }
             }

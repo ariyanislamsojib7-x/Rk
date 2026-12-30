@@ -128,6 +128,9 @@ class GeminiService {
                 lower.contains("does not support")
         }
 
+        private val modelsWithoutThinkingConfig: MutableSet<String> =
+            java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
         private fun isInvalidKeyError(code: Int, message: String): Boolean {
             val lower = message.lowercase()
             return code == 401 ||
@@ -474,11 +477,17 @@ class GeminiService {
 
         val normalizedPrimary = normalizeModelId(modelId)
         val targetModel = if (thinkHarder) {
-            // Pick highest-version Pro/Thinking model available in this key's list, otherwise current model
             fallbackModels.firstOrNull { (it.contains("pro", true) || it.contains("thinking", true)) && !it.contains("exp", true) }
                 ?: normalizedPrimary
         } else {
-            normalizedPrimary
+            // For normal voice/chat replies, always prefer the fastest Flash model so response starts immediately
+            if (normalizedPrimary.contains("flash", ignoreCase = true) && !normalizedPrimary.contains("thinking", ignoreCase = true)) {
+                normalizedPrimary
+            } else {
+                fallbackModels.firstOrNull {
+                    it.contains("flash", true) && !it.contains("thinking", true) && !it.contains("exp", true) && !it.contains("tts", true)
+                } ?: MODEL_FAST
+            }
         }
 
         val contentsArray = JSONArray()
@@ -512,10 +521,10 @@ class GeminiService {
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", if (thinkHarder) 4096 else 512)
+                put("maxOutputTokens", if (thinkHarder) 4096 else 256)
                 if (!thinkHarder) {
-                    put("temperature", 0.35)
-                    if (targetModel.contains("flash", ignoreCase = true)) {
+                    put("temperature", 0.3)
+                    if (targetModel.contains("flash", ignoreCase = true) && targetModel !in modelsWithoutThinkingConfig) {
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingBudget", 0)
                         })
@@ -529,9 +538,14 @@ class GeminiService {
             executeWithAutoFallback(
                 apiKey = cleanKey,
                 primaryModel = targetModel,
-                fallbackModels = (listOf(normalizedPrimary) + fallbackModels).distinct(),
+                fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
                 body = requestBody,
-                timeoutMs = if (attachedImage != null) 32_000 else 28_000,
+                timeoutMs = when {
+                    attachedImage != null -> 22_000
+                    thinkHarder -> 28_000
+                    else -> 9_000
+                },
+                maxAttempts = if (thinkHarder || attachedImage != null) 5 else 3,
                 onModelUsed = onModelUsed
             )
         } catch (e: CancellationException) {
@@ -610,17 +624,25 @@ class GeminiService {
         fallbackModels: List<String>,
         body: JSONObject,
         timeoutMs: Int,
+        maxAttempts: Int = 5,
         onModelUsed: (String) -> Unit
     ): String {
         val candidates = (listOf(primaryModel) + fallbackModels + DEFAULT_FALLBACK_CHAT_MODELS)
             .map { normalizeModelId(it) }
             .distinct()
-            .take(6)
+            .take(maxAttempts)
 
         var lastException: Exception? = null
         for (model in candidates) {
+            val effectiveBody = if (model in modelsWithoutThinkingConfig) {
+                JSONObject(body.toString()).apply {
+                    optJSONObject("generationConfig")?.remove("thinkingConfig")
+                }
+            } else {
+                body
+            }
             try {
-                val output = callGenerateContent(apiKey, model, body, timeoutMs)
+                val output = callGenerateContent(apiKey, model, effectiveBody, timeoutMs)
                 if (model != primaryModel) {
                     onModelUsed(model)
                 }
@@ -636,12 +658,13 @@ class GeminiService {
                 if (isInvalidKeyError(e.httpCode, e.message.orEmpty())) {
                     throw e
                 }
-                // If a specific model doesn't support thinkingConfig, strip it and retry immediately!
+                // Remember models that don't support thinkingConfig so future voice turns skip the extra round-trip
                 val errLower = e.message.orEmpty().lowercase()
                 if (e.httpCode == 400 && (errLower.contains("thinking") || errLower.contains("unknown name"))) {
-                    val stripped = JSONObject(body.toString())
+                    modelsWithoutThinkingConfig.add(model)
+                    val stripped = JSONObject(effectiveBody.toString())
                     stripped.optJSONObject("generationConfig")?.remove("thinkingConfig")
-                    Log.w(TAG, "Model $model rejected thinkingConfig; retrying without it")
+                    Log.w(TAG, "Model $model rejected thinkingConfig; cached & retrying without it")
                     val output = callGenerateContent(apiKey, model, stripped, timeoutMs)
                     if (model != primaryModel) onModelUsed(model)
                     return output
@@ -669,10 +692,11 @@ class GeminiService {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 10_000
+            connectTimeout = if (timeoutMs <= 10_000) 4_500 else 8_000
             readTimeout = timeoutMs
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "keep-alive")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }

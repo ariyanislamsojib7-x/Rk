@@ -308,8 +308,9 @@ class SettingsManager(private val context: Context) {
                 VoiceStyle.entries.firstOrNull { it.name == rawStyle } ?: VoiceStyle.GEMINI_FEMALE
             }.getOrDefault(VoiceStyle.GEMINI_FEMALE),
             voiceProvider = runCatching {
-                VoiceProviderMode.valueOf(prefs[Keys.VOICE_PROVIDER] ?: d.voiceProvider.name)
-            }.getOrDefault(d.voiceProvider),
+                val parsed = VoiceProviderMode.valueOf(prefs[Keys.VOICE_PROVIDER] ?: d.voiceProvider.name)
+                if (parsed == VoiceProviderMode.DEVICE_TTS) VoiceProviderMode.GEMINI_VOICE else parsed
+            }.getOrDefault(VoiceProviderMode.GEMINI_VOICE),
             listeningMode = runCatching {
                 ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: d.listeningMode.name)
             }.getOrDefault(d.listeningMode),
