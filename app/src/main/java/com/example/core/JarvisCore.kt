@@ -61,7 +61,9 @@ import com.example.data.CharacterAvatar
 import com.example.data.CharacterBackground
 import com.example.data.VoiceProviderMode
 import com.example.ui.theme.AppAppearanceMode
+import com.example.voice.DirectAudioRecorder
 import com.example.voice.ElevenLabsTtsPlayer
+import com.example.voice.GeminiLiveClient
 import com.example.voice.GeminiTtsPlayer
 import com.example.voice.TextToSpeechManager
 import com.example.voice.VoiceRecognitionService
@@ -128,11 +130,15 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val ttsManager = TextToSpeechManager(appContext)
     private var batteryReceiver: BatteryAnnouncerReceiver? = null
     private val geminiTtsPlayer = GeminiTtsPlayer()
+    private val geminiLiveClient = GeminiLiveClient()
+    private val directAudioRecorder = DirectAudioRecorder()
     private val elevenLabsPlayer = ElevenLabsTtsPlayer(appContext)
     private var ttsJob: Job? = null
     private var listenRetryJob: Job? = null
     private val _geminiSpeaking = MutableStateFlow(false)
     private var sessionContinuousActive = false
+    @Volatile
+    private var liveSessionFallbackActive = false
     private var appInForeground = true
     private var lastWakeText = ""
     private var lastWakeTimeMs = 0L
@@ -305,10 +311,26 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
     val activeNotifications: StateFlow<List<NotificationDigest>> = JarvisNotificationListenerService.activeDigest
     val foregroundServiceRunning: StateFlow<Boolean> = ForegroundAssistantService.isServiceRunning
-    val voiceAmplitude: StateFlow<Float> = voiceService.rmsLevel
-    val partialTranscript: StateFlow<String> = voiceService.partialText
-    val isSpeaking: StateFlow<Boolean> = combine(ttsManager.isSpeaking, _geminiSpeaking) { local, cloud ->
-        local || cloud
+    val voiceAmplitude: StateFlow<Float> = combine(
+        geminiLiveClient.rmsLevel,
+        directAudioRecorder.rmsLevel,
+        voiceService.rmsLevel
+    ) { live, direct, legacy ->
+        maxOf(live, direct, legacy)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0f)
+    val partialTranscript: StateFlow<String> = combine(
+        geminiLiveClient.isActive,
+        geminiLiveClient.liveCaption,
+        voiceService.partialText
+    ) { liveActive, liveCap, legacyPart ->
+        if (liveActive) liveCap else legacyPart
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    val isSpeaking: StateFlow<Boolean> = combine(
+        ttsManager.isSpeaking,
+        _geminiSpeaking,
+        geminiLiveClient.isSpeaking
+    ) { local, cloud, live ->
+        local || cloud || live
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     val bengaliVoiceAvailable: StateFlow<Boolean> = ttsManager.bengaliVoiceAvailable
     val availableVoices: StateFlow<List<com.example.voice.VoiceInfo>> = ttsManager.availableVoices
@@ -841,6 +863,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         ttsJob = null
         elevenLabsPlayer.stop()
         geminiTtsPlayer.stop()
+        geminiLiveClient.interruptPlayback()
         _geminiSpeaking.value = false
         ttsManager.stop()
     }
@@ -873,6 +896,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             return
         }
         stopAllSpeech()
+        liveSessionFallbackActive = false
         _handsFreeActive.value = true
         sessionContinuousActive = true
         _lastError.value = null
@@ -914,6 +938,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         listenRetryJob?.cancel()
         listenRetryJob = null
         stopAllSpeech()
+        geminiLiveClient.stop()
+        directAudioRecorder.stop()
         voiceService.stopListening()
         ForegroundAssistantService.stop(appContext)
         viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(false) }
@@ -961,17 +987,152 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             ForegroundAssistantService.setPaused(false)
             return
         }
+        if (geminiLiveClient.isActive.value) {
+            return
+        }
         listenRetryJob?.cancel()
         stopAllSpeech()
         ForegroundAssistantService.setPaused(true)
         _lastError.value = null
-        val localeTag = when (settings.value.languageMode) {
-            LanguageMode.BENGALI -> "bn-BD"
-            LanguageMode.ENGLISH -> "en-US"
-            LanguageMode.ARABIC -> "ar-SA"
-            LanguageMode.HINDI -> "hi-IN"
-            LanguageMode.NEPALI -> "ne-NP"
-            LanguageMode.AUTO -> "bn-BD"
+
+        if (!liveSessionFallbackActive) {
+            startGeminiLiveSession()
+        } else {
+            startDirectAudioTurn()
+        }
+    }
+
+    private fun startGeminiLiveSession() {
+        val s = settings.value
+        val langInstruction = when (s.languageMode) {
+            LanguageMode.BENGALI -> "Always speak and respond strictly in natural, fluent Bengali (বাংলা)."
+            LanguageMode.ENGLISH -> "Always speak and respond strictly in natural, concise English."
+            LanguageMode.HINDI -> "Always speak and respond strictly in natural Hindi (हिन्दी)."
+            LanguageMode.ARABIC -> "Always speak and respond strictly in natural Arabic (العربية)."
+            LanguageMode.NEPALI -> "Always speak and respond strictly in natural Nepali (नेपाली)."
+            LanguageMode.AUTO -> "Understand Bengali, Banglish, English, Hindi, Arabic, and Nepali seamlessly. Respond in the exact same language the user spoke (prefer natural Bengali for Bengali/Banglish speech)."
+        }
+        val sysPrompt = buildString {
+            append("You are ${s.assistantName}, a warm, intelligent, friendly personal AI voice companion talking live to ${s.ownerName}. ")
+            append("Speak ONLY in a graceful, sweet, natural human female voice. ")
+            append("$langInstruction ")
+            append("Listen patiently until the user finishes their entire thought without cutting them off, then respond immediately and naturally in 1 to 2 crisp conversational sentences. ")
+            append("Personality: ${s.personalityMode.promptHint} ")
+            if (s.customInstructions.isNotBlank()) {
+                append("User instructions: ${s.customInstructions}")
+            }
+        }
+        val femaleVoice = com.example.data.sanitizeFemaleGeminiVoice(
+            s.selectedGeminiVoiceName.ifBlank { s.voiceStyle.geminiVoiceName }
+        )
+        _phase.value = AssistantPhase.LISTENING
+        _activeStatusLine.value = when (s.languageMode) {
+            LanguageMode.BENGALI -> "Gemini Live কানেক্ট হচ্ছে…"
+            LanguageMode.HINDI -> "Gemini Live कनेक्ट हो रहा है…"
+            LanguageMode.NEPALI -> "Gemini Live जोडिँदैछ…"
+            LanguageMode.ARABIC -> "جاري الاتصال بـ Gemini Live…"
+            else -> "Connecting Gemini Live…"
+        }
+
+        geminiLiveClient.startSession(
+            apiKey = s.customGeminiKey,
+            voiceName = femaleVoice,
+            systemInstruction = sysPrompt,
+            listener = object : GeminiLiveClient.Listener {
+                override fun onReady() {
+                    viewModelScope.launch {
+                        _phase.value = AssistantPhase.LISTENING
+                        _activeStatusLine.value = when (settings.value.languageMode) {
+                            LanguageMode.BENGALI -> "Live • মন দিয়ে শুনছি…"
+                            LanguageMode.HINDI -> "Live • सुन रही हूँ…"
+                            LanguageMode.NEPALI -> "Live • सुन्दै छु…"
+                            LanguageMode.ARABIC -> "مباشر • أستمع…"
+                            else -> "Live • Listening…"
+                        }
+                    }
+                }
+
+                override fun onUserTranscriptUpdate(partial: String) {
+                    viewModelScope.launch {
+                        if (!_geminiSpeaking.value) {
+                            _phase.value = AssistantPhase.LISTENING
+                        }
+                        _activeStatusLine.value = partial
+                    }
+                }
+
+                override fun onAssistantTranscriptUpdate(partial: String) {
+                    viewModelScope.launch {
+                        _activeStatusLine.value = partial
+                    }
+                }
+
+                override fun onAssistantSpeakingChanged(speaking: Boolean) {
+                    viewModelScope.launch {
+                        _phase.value = when {
+                            speaking -> AssistantPhase.SPEAKING
+                            _handsFreeActive.value || sessionContinuousActive -> AssistantPhase.LISTENING
+                            else -> AssistantPhase.IDLE
+                        }
+                    }
+                }
+
+                override fun onTurnComplete(userText: String, assistantText: String) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        if (userText.isNotBlank()) {
+                            conversationDao.insert(
+                                ConversationMessageEntity(
+                                    role = "user",
+                                    text = userText,
+                                    language = if (containsBengali(userText)) "bn" else "en"
+                                )
+                            )
+                        }
+                        if (assistantText.isNotBlank()) {
+                            conversationDao.insert(
+                                ConversationMessageEntity(
+                                    role = "assistant",
+                                    text = assistantText,
+                                    language = if (containsBengali(assistantText)) "bn" else "en"
+                                )
+                            )
+                        }
+                    }
+                    viewModelScope.launch {
+                        if (_handsFreeActive.value || sessionContinuousActive) {
+                            _phase.value = AssistantPhase.LISTENING
+                        }
+                    }
+                }
+
+                override fun onFallbackNeeded(reason: String) {
+                    Log.w(TAG, "Gemini Live fallback activated: $reason")
+                    viewModelScope.launch {
+                        liveSessionFallbackActive = true
+                        if (_handsFreeActive.value || sessionContinuousActive) {
+                            startDirectAudioTurn()
+                        }
+                    }
+                }
+
+                override fun onSessionClosed() {
+                    viewModelScope.launch {
+                        if (_handsFreeActive.value && appInForeground && hasVerifiedGeminiKey()) {
+                            _phase.value = AssistantPhase.IDLE
+                            scheduleNextListen(180L)
+                        } else {
+                            _phase.value = AssistantPhase.IDLE
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private fun startDirectAudioTurn() {
+        if (!hasVerifiedGeminiKey() || !permissionManager.hasMicrophone()) {
+            stopHandsFreeSession()
+            return
         }
         _phase.value = AssistantPhase.LISTENING
         _activeStatusLine.value = when (settings.value.languageMode) {
@@ -981,39 +1142,176 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.ARABIC -> "أستمع…"
             else -> "Listening…"
         }
-        voiceService.startListening(
-            languageTag = localeTag,
-            onFinalResult = { spokenText ->
-                _activeStatusLine.value = spokenText
-                _phase.value = AssistantPhase.IDLE
-                submitCommand(spokenText)
+        directAudioRecorder.startRecording(
+            silenceTimeoutMs = 1350L,
+            maxDurationMs = 45_000L,
+            noSpeechTimeoutMs = 12_000L,
+            onWavReady = { wavBytes ->
+                viewModelScope.launch {
+                    submitAudioCommand(wavBytes)
+                }
             },
-            onError = { _ -> },
-            onErrorCode = { code, message ->
-                if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    stopHandsFreeSession()
-                    _phase.value = AssistantPhase.ERROR
-                    _lastError.value = message
-                    _activeStatusLine.value = message
-                } else if (_handsFreeActive.value || sessionContinuousActive) {
-                    val backoffMs = when (code) {
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                        SpeechRecognizer.ERROR_CLIENT -> 450L
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 750L
-                        SpeechRecognizer.ERROR_AUDIO -> 400L
-                        else -> 60L
+            onNoSpeech = {
+                viewModelScope.launch {
+                    if (_handsFreeActive.value || sessionContinuousActive) {
+                        _phase.value = AssistantPhase.IDLE
+                        scheduleNextListen(80L)
+                    } else {
+                        _phase.value = AssistantPhase.IDLE
+                        _activeStatusLine.value = ""
                     }
-                    _phase.value = AssistantPhase.IDLE
-                    _activeStatusLine.value = ""
-                    scheduleNextListen(backoffMs)
-                } else {
-                    _phase.value = AssistantPhase.ERROR
-                    _lastError.value = message
-                    _activeStatusLine.value = message
+                }
+            },
+            onError = { err ->
+                viewModelScope.launch {
+                    if (_handsFreeActive.value || sessionContinuousActive) {
+                        _phase.value = AssistantPhase.IDLE
+                        scheduleNextListen(400L)
+                    } else {
+                        _phase.value = AssistantPhase.ERROR
+                        _lastError.value = err
+                        _activeStatusLine.value = err
+                    }
                 }
             }
         )
+    }
+
+    private suspend fun submitAudioCommand(wavBytes: ByteArray) {
+        if (!requireGeminiApiKey()) return
+        stopAllSpeech()
+        _lastError.value = null
+        _lastToolTrace.value = emptyList()
+        _phase.value = AssistantPhase.THINKING
+        _activeStatusLine.value = when (settings.value.languageMode) {
+            LanguageMode.BENGALI -> "উত্তর তৈরি করছি…"
+            LanguageMode.HINDI -> "जवाब तैयार कर रही हूँ…"
+            else -> "Thinking…"
+        }
+
+        val currentSettings = settings.value
+        val (approvedMemories, recentDb) = withContext(Dispatchers.IO) {
+            Pair(
+                memoryManager.getApprovedSnapshot(),
+                conversationDao.getRecentMessages(4).reversed()
+            )
+        }
+        val historyContents = recentDb
+            .filter { it.role != "system" && it.executionStatus != "FAILED" && it.executionStatus != "CANCELLED" }
+            .map { ChatTurn(role = if (it.role == "user") "user" else "model", text = it.text.take(260)) }
+
+        val sysPrompt = taskPlanner.buildSystemPrompt(
+            settings = currentSettings,
+            memories = approvedMemories,
+            telemetry = _telemetry.value,
+            accessibilityConnected = accessibilityConnected.value,
+            hasContactsPermission = permissionManager.hasContacts(),
+            hasCallPermission = permissionManager.hasCallPhone(),
+            hasAttachedImage = false
+        )
+
+        try {
+            val detectedIds = com.example.ai.GeminiService.deserializeModels(currentSettings.detectedGeminiModels).map { it.id }
+            val (transcript, plan) = geminiService.planAudioCommand(
+                apiKey = currentSettings.customGeminiKey,
+                modelId = currentSettings.geminiModelId,
+                systemPrompt = sysPrompt,
+                recentHistory = historyContents,
+                wavAudioBytes = wavBytes,
+                fallbackModels = detectedIds,
+                onModelUsed = { usedModel ->
+                    viewModelScope.launch { settingsManager.updateGeminiModelId(usedModel) }
+                }
+            )
+            if (transcript.isNotBlank()) {
+                lastUserPrompt = transcript
+                withContext(Dispatchers.IO) {
+                    conversationDao.insert(
+                        ConversationMessageEntity(
+                            role = "user",
+                            text = transcript,
+                            language = if (containsBengali(transcript)) "bn" else "en"
+                        )
+                    )
+                }
+            }
+
+            if (plan.memorySuggestion != null) {
+                _pendingMemorySuggestion.value = plan.memorySuggestion
+            }
+
+            val executionResults = mutableListOf<ToolExecutionResult>()
+            var pausedForConfirm = false
+            if (!plan.clarificationNeeded && plan.toolCalls.isNotEmpty()) {
+                _phase.value = AssistantPhase.EXECUTING
+                for (call in plan.toolCalls) {
+                    val outcome = handlePlannedToolCall(call, currentSettings)
+                    if (outcome == null) {
+                        pausedForConfirm = true
+                        break
+                    } else {
+                        executionResults.add(outcome)
+                    }
+                }
+                _lastToolTrace.value = executionResults
+            }
+
+            val finalReply = buildString {
+                append(plan.displayReply)
+                if (executionResults.isNotEmpty()) {
+                    append("\n")
+                    executionResults.forEach { res ->
+                        val icon = when (res.status) {
+                            ExecutionStatus.SUCCESS -> "✓"
+                            ExecutionStatus.OPENED -> "↗"
+                            ExecutionStatus.NEEDS_PERMISSION -> "⚠"
+                            else -> "✕"
+                        }
+                        append("\n$icon ${res.message}")
+                    }
+                }
+            }.trim()
+
+            if (pausedForConfirm) {
+                _phase.value = AssistantPhase.AWAITING_CONFIRMATION
+                _activeStatusLine.value = "Awaiting your confirmation"
+            } else {
+                _activeStatusLine.value = ""
+                val keepListening = _handsFreeActive.value ||
+                    (currentSettings.listeningMode == com.example.data.ListeningMode.CONTINUOUS && sessionContinuousActive)
+                speakIfEnabled(
+                    text = plan.spokenReply.ifBlank { finalReply },
+                    languageHint = plan.detectedLanguage,
+                    autoListenAfter = keepListening
+                )
+            }
+
+            withContext(Dispatchers.IO) {
+                conversationDao.insert(
+                    ConversationMessageEntity(
+                        role = "assistant",
+                        text = finalReply,
+                        language = plan.detectedLanguage,
+                        toolSummary = executionResults.joinToString(" • ") { it.toolName }.ifBlank { null },
+                        executionStatus = when {
+                            pausedForConfirm -> "AWAITING"
+                            executionResults.any { it.status == ExecutionStatus.FAILED } -> "FAILED"
+                            executionResults.any { it.status == ExecutionStatus.OPENED } -> "OPENED"
+                            executionResults.isNotEmpty() -> "SUCCESS"
+                            else -> null
+                        }
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Direct audio command failed", e)
+            recordError(e.localizedMessage ?: "Could not process voice audio.")
+            if (_handsFreeActive.value && appInForeground) {
+                scheduleNextListen(1000L)
+            }
+        }
     }
 
     fun stopVoiceCommand() {
@@ -2256,6 +2554,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         batteryReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
         stopAllSpeech()
+        geminiLiveClient.release()
+        directAudioRecorder.stop()
         voiceService.release()
         ttsManager.release()
         super.onCleared()

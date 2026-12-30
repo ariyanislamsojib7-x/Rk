@@ -521,7 +521,8 @@ class GeminiService {
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", if (thinkHarder) 4096 else 256)
+                // Bengali Unicode takes 2-4 tokens per character; 1024 prevents truncated JSON replies!
+                put("maxOutputTokens", if (thinkHarder) 4096 else 1024)
                 if (!thinkHarder) {
                     put("temperature", 0.3)
                     if (targetModel.contains("flash", ignoreCase = true) && targetModel !in modelsWithoutThinkingConfig) {
@@ -543,7 +544,7 @@ class GeminiService {
                 timeoutMs = when {
                     attachedImage != null -> 22_000
                     thinkHarder -> 28_000
-                    else -> 9_000
+                    else -> 12_000
                 },
                 maxAttempts = if (thinkHarder || attachedImage != null) 5 else 3,
                 onModelUsed = onModelUsed
@@ -560,6 +561,89 @@ class GeminiService {
         }
 
         parsePlanJson(extractJsonObject(rawJson))
+    }
+
+    /**
+     * Direct multimodal audio-in command planner (bypasses Android SpeechRecognizer completely!).
+     * Sends raw 16kHz WAV speech directly to Gemini so 100% of Bengali, Banglish, and English
+     * words are understood accurately in one single fast request.
+     * Returns Pair(transcribedUserSpeech, AiPlanResponse).
+     */
+    suspend fun planAudioCommand(
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        recentHistory: List<ChatTurn>,
+        wavAudioBytes: ByteArray,
+        fallbackModels: List<String> = emptyList(),
+        onModelUsed: (String) -> Unit = {}
+    ): Pair<String, AiPlanResponse> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            throw IllegalStateException(MISSING_GEMINI_API_KEY_ERROR)
+        }
+        val normalizedPrimary = normalizeModelId(modelId)
+        val targetModel = if (normalizedPrimary.contains("flash", ignoreCase = true) && !normalizedPrimary.contains("thinking", ignoreCase = true)) {
+            normalizedPrimary
+        } else {
+            fallbackModels.firstOrNull {
+                it.contains("flash", true) && !it.contains("thinking", true) && !it.contains("exp", true) && !it.contains("tts", true)
+            } ?: MODEL_FAST
+        }
+
+        val contentsArray = JSONArray()
+        recentHistory.forEach { turn ->
+            contentsArray.put(JSONObject().apply {
+                put("role", if (turn.role == "user") "user" else "model")
+                put("parts", JSONArray().apply {
+                    put(JSONObject().apply { put("text", turn.text) })
+                })
+            })
+        }
+        val base64Wav = Base64.encodeToString(wavAudioBytes, Base64.NO_WRAP)
+        contentsArray.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", "audio/wav")
+                        put("data", base64Wav)
+                    })
+                })
+                put(JSONObject().apply {
+                    put("text", "$systemPrompt\n\nListen carefully to the ENTIRE audio recording above (Bengali, Banglish, English, Hindi, Arabic, or Nepali). Transcribe every word accurately into \"userTranscript\", then answer naturally and concisely in \"spokenReply\" (1 short natural female sentence) and \"displayReply\".\nReturn ONLY a strict JSON object matching:\n{\"userTranscript\":\"...\",\"spokenReply\":\"...\",\"displayReply\":\"...\",\"detectedLanguage\":\"bn|en|hi|ar|ne|mixed\",\"clarificationNeeded\":false,\"toolCalls\":[{\"toolName\":\"...\",\"paramsJson\":\"{}\",\"requiresConfirmation\":false}],\"memorySuggestionCategory\":null,\"memorySuggestionContent\":null}")
+                })
+            })
+        })
+
+        val requestBody = JSONObject().apply {
+            put("contents", contentsArray)
+            put("generationConfig", JSONObject().apply {
+                put("responseMimeType", "application/json")
+                put("maxOutputTokens", 1200)
+                put("temperature", 0.3)
+                if (targetModel.contains("flash", ignoreCase = true) && targetModel !in modelsWithoutThinkingConfig) {
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingBudget", 0)
+                    })
+                }
+            })
+        }
+
+        val rawJson = executeWithAutoFallback(
+            apiKey = cleanKey,
+            primaryModel = targetModel,
+            fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
+            body = requestBody,
+            timeoutMs = 15_000,
+            maxAttempts = 3,
+            onModelUsed = onModelUsed
+        )
+        val extracted = extractJsonObject(rawJson)
+        val transcript = runCatching {
+            JSONObject(extracted).optString("userTranscript", "").trim()
+        }.getOrDefault("")
+        transcript to parsePlanJson(extracted)
     }
 
     suspend fun analyzeScreenOrImage(
