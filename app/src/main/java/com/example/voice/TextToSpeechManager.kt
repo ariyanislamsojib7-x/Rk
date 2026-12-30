@@ -167,14 +167,12 @@ class TextToSpeechManager(context: Context) {
             }
         }
 
-        val enforceFemale = true
         val adjustedPitch = when {
-            matchedFemale -> pitch.coerceIn(0.85f, 1.38f)
-            chosenVoice != null && isMaleVoiceHint(chosenVoice.name) -> (pitch * 1.24f).coerceIn(1.12f, 1.38f)
-            else -> (pitch * 1.14f).coerceIn(1.02f, 1.38f)
+            matchedFemale -> (pitch.coerceIn(0.95f, 1.38f))
+            else -> (pitch * 1.28f).coerceIn(1.20f, 1.44f)
         }
-        engine.setSpeechRate(rate.coerceIn(0.75f, 1.5f))
-        engine.setPitch(if (enforceFemale) adjustedPitch else pitch.coerceIn(0.7f, 1.4f))
+        engine.setSpeechRate(rate.coerceIn(0.85f, 1.5f))
+        engine.setPitch(adjustedPitch)
 
         onCompleteCallback = onDone
         val utteranceId = UUID.randomUUID().toString()
@@ -219,15 +217,11 @@ class TextToSpeechManager(context: Context) {
 
     private fun isFemaleVoiceHint(voiceName: String): Boolean {
         val lower = voiceName.lowercase()
-        if (lower.contains("female") || lower.contains("woman") || lower.contains("#female") || lower.contains("-f-")) {
-            return true
-        }
-        // Common Google Speech Services female voice IDs for Bengali & English
-        val knownFemaleTokens = listOf(
-            "-ban-", "-bnf-", "-bna-", "-bnb-",
-            "-sfg-", "-iol-", "-iob-", "-iog-", "-tpd-", "-tpf-"
-        )
-        return knownFemaleTokens.any { token -> lower.contains(token) }
+        return lower.contains("female") ||
+            lower.contains("woman") ||
+            lower.contains("#female") ||
+            lower.contains("-f-") ||
+            lower.contains("-bnf-")
     }
 
     private fun isMaleVoiceHint(voiceName: String): Boolean {

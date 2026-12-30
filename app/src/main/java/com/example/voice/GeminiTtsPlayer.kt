@@ -50,9 +50,11 @@ class GeminiTtsPlayer {
         stop()
         cancelled = false
 
-        val candidateModels = (listOf(ttsModelId.trim().removePrefix("models/").ifBlank { GEMINI_TTS_MODEL }) + listOf(
-            GEMINI_TTS_MODEL
-        )).distinct()
+        val candidateModels = (listOf(
+            ttsModelId.trim().removePrefix("models/").ifBlank { GEMINI_TTS_MODEL },
+            GEMINI_TTS_MODEL,
+            "gemini-2.5-pro-preview-tts"
+        )).filter { it.isNotBlank() }.distinct()
 
         return try {
             val audioPair = withContext(Dispatchers.IO) {
@@ -117,17 +119,17 @@ class GeminiTtsPlayer {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 5_000
-            readTimeout = 9_000
+            connectTimeout = 6_000
+            readTimeout = 12_000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Connection", "close")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code !in 200..299) {
-                Log.w(TAG, "Gemini TTS HTTP $code")
+                val errBody = runCatching { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull().orEmpty()
+                Log.w(TAG, "Gemini TTS ($modelId/$voiceName) HTTP $code: ${errBody.take(180)}")
                 return null
             }
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -155,7 +157,7 @@ class GeminiTtsPlayer {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4096)
 
-        val track = AudioTrack.Builder()
+        val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -171,7 +173,10 @@ class GeminiTtsPlayer {
             )
             .setBufferSizeInBytes(minBuf.coerceAtLeast(pcmBytes.size.coerceAtMost(minBuf * 4)))
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val track = trackBuilder.build()
 
         activeTrack = track
         try {

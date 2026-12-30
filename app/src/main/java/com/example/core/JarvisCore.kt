@@ -1651,12 +1651,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
 
         val useElevenLabs = s.voiceProvider == VoiceProviderMode.ELEVENLABS && s.elevenLabsApiKey.isNotBlank()
-        // Always enforce female voice across every engine
+        // Always enforce Google Gemini's real human female voice (Aoede / Kore / Zephyr / Leda)
         val geminiVoice = com.example.data.sanitizeFemaleGeminiVoice(
             s.selectedGeminiVoiceName.ifBlank { s.voiceStyle.geminiVoiceName }
         )
-        // Instant zero-lag local female TTS when instantVoiceMode is ON and a female local voice exists
-        val canSpeakLocalFemaleInstantly = s.instantVoiceMode && ttsManager.hasFemaleVoiceFor(preferBengali)
 
         when {
             useElevenLabs -> {
@@ -1694,7 +1692,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            s.voiceProvider == VoiceProviderMode.DEVICE_TTS || canSpeakLocalFemaleInstantly -> {
+            s.voiceProvider == VoiceProviderMode.DEVICE_TTS -> {
                 ttsManager.speak(
                     text = text,
                     rate = s.ttsRate.coerceAtLeast(1.0f),
@@ -1706,6 +1704,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 )
             }
             else -> {
+                // Default: ALWAYS synthesize with Google Gemini's real human female voice (Aoede)
                 _geminiSpeaking.value = true
                 ttsJob = viewModelScope.launch {
                     val played = geminiTtsPlayer.synthesizeAndPlay(
@@ -2147,27 +2146,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 )
             )
             _activeStatusLine.value = ""
-            // Instant local device TTS for zero-lag spoken confirmations!
-            stopAllSpeech()
-            ForegroundAssistantService.setPaused(true)
-            _phase.value = AssistantPhase.SPEAKING
-            val s = settings.value
-            ttsManager.speak(
+            // Always speak confirmations in Gemini's real female voice (Aoede)
+            speakWithPreferredEngine(
                 text = displayText,
-                rate = s.ttsRate.coerceAtLeast(1.0f),
-                pitch = s.ttsPitch,
                 preferBengali = isBn || containsBengali(displayText),
-                preferFemale = true,
-                preferredVoiceName = s.preferredVoiceName,
-                onDone = {
-                    _phase.value = AssistantPhase.IDLE
-                    _activeStatusLine.value = ""
-                    if (!appInForeground && hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
-                        ForegroundAssistantService.setPaused(false)
-                    } else if (hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
-                        scheduleNextListen(60L)
-                    }
-                }
+                autoListenAfter = _handsFreeActive.value || sessionContinuousActive
             )
         }
         return true

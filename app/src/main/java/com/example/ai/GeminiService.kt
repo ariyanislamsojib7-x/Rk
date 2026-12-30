@@ -512,9 +512,14 @@ class GeminiService {
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", if (thinkHarder) 4096 else 640)
+                put("maxOutputTokens", if (thinkHarder) 4096 else 512)
                 if (!thinkHarder) {
-                    put("temperature", 0.4)
+                    put("temperature", 0.35)
+                    if (targetModel.contains("flash", ignoreCase = true)) {
+                        put("thinkingConfig", JSONObject().apply {
+                            put("thinkingBudget", 0)
+                        })
+                    }
                 }
             })
         }
@@ -631,6 +636,16 @@ class GeminiService {
                 if (isInvalidKeyError(e.httpCode, e.message.orEmpty())) {
                     throw e
                 }
+                // If a specific model doesn't support thinkingConfig, strip it and retry immediately!
+                val errLower = e.message.orEmpty().lowercase()
+                if (e.httpCode == 400 && (errLower.contains("thinking") || errLower.contains("unknown name"))) {
+                    val stripped = JSONObject(body.toString())
+                    stripped.optJSONObject("generationConfig")?.remove("thinkingConfig")
+                    Log.w(TAG, "Model $model rejected thinkingConfig; retrying without it")
+                    val output = callGenerateContent(apiKey, model, stripped, timeoutMs)
+                    if (model != primaryModel) onModelUsed(model)
+                    return output
+                }
                 if (isUnavailableModelError(e.httpCode, e.message.orEmpty())) {
                     Log.w(TAG, "Model $model unavailable (${e.httpCode}); trying next auto-fallback model…")
                     continue
@@ -654,11 +669,10 @@ class GeminiService {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 15_000
+            connectTimeout = 10_000
             readTimeout = timeoutMs
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Connection", "close")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
