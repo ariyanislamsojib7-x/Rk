@@ -52,11 +52,13 @@ class ElevenLabsTtsPlayer(private val context: Context) {
         text: String,
         apiKey: String,
         voiceId: String,
+        modelId: String = "eleven_v3",
         onStart: () -> Unit = {},
         onComplete: () -> Unit = {}
     ): Boolean {
         val cleanKey = apiKey.trim()
         val cleanVoice = voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" }
+        val cleanModel = modelId.trim().ifEmpty { "eleven_v3" }
         if (cleanKey.isEmpty() || text.isBlank()) return false
         stop()
         cancelled = false
@@ -77,7 +79,7 @@ class ElevenLabsTtsPlayer(private val context: Context) {
                     .replace("\\", "\\\\")
                     .replace("\"", "\\\"")
                     .replace("\n", " ")
-                val body = """{"text":"$safeText","model_id":"eleven_multilingual_v2"}"""
+                val body = """{"text":"$safeText","model_id":"$cleanModel"}"""
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code !in 200..299) {

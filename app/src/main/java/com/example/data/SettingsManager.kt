@@ -21,8 +21,25 @@ enum class LanguageMode(val label: String, val code: String) {
     AUTO("Auto (বাংলা + EN + हिन्दी)", "auto"),
     BENGALI("বাংলা (Bengali)", "bn"),
     ENGLISH("English", "en"),
-    HINDI("हिन्दी (Hindi)", "hi")
+    ARABIC("العربية (Arabic)", "ar"),
+    HINDI("हिन्दी (Hindi)", "hi"),
+    NEPALI("नेपाली (Nepali)", "ne")
 }
+
+enum class PersonalityMode(val label: String, val subtitle: String, val promptHint: String) {
+    CARE("Care mode", "Warm, caring & polite companion", "Be warm, gentle, caring, and supportive like a thoughtful friend."),
+    BOSS("Boss mode", "Crisp, direct & action-first", "Be crisp, confident, efficient, and action-first with zero fluff."),
+    FRIEND("Friend mode", "Casual, playful & friendly", "Be cheerful, casual, friendly, and natural in everyday conversation.")
+}
+
+val GEMINI_PREBUILT_VOICES = listOf(
+    "Leda" to "Youthful & clear female voice",
+    "Aoede" to "Warm natural female voice (Default)",
+    "Kore" to "Soft expressive female voice",
+    "Zephyr" to "Bright lively female voice",
+    "Despina" to "Smooth calm female voice",
+    "Callirrhoe" to "Easygoing friendly female voice"
+)
 
 enum class CharacterBackground(val label: String, val subtitle: String) {
     PURPLE_ROOM("Main Room", "Violet butterfly bedroom studio"),
@@ -37,9 +54,9 @@ enum class CharacterAvatar(val label: String) {
 }
 
 enum class VoiceProviderMode(val label: String, val subtitle: String) {
-    GEMINI_VOICE("Gemini Natural Voice", "Built-in human female/male voices"),
-    ELEVENLABS("ElevenLabs Voice", "Optional custom neural voice (API key)"),
-    DEVICE_TTS("Android Device TTS", "Fast offline system speech engine")
+    GEMINI_VOICE("Gemini voice", "Fastest, uses your Gemini API key"),
+    ELEVENLABS("ElevenLabs voice", "Custom neural voice (ElevenLabs key)"),
+    DEVICE_TTS("Android Device TTS", "Offline system speech fallback")
 }
 
 enum class TasfiaPose(val index: Int, val label: String, val moodTag: String) {
@@ -81,7 +98,7 @@ enum class ListeningMode(val label: String, val description: String) {
 }
 
 enum class AiProviderMode(val label: String, val subtitle: String) {
-    FIREBASE_GEMINI("Firebase Gemini", "Built-in • No API key needed"),
+    FIREBASE_GEMINI("Gemini API Key", "Direct REST API • Paste your key"),
     CUSTOM_GROQ("Groq AI", "Fast open models (optional key)")
 }
 
@@ -160,10 +177,22 @@ data class AssistantSettings(
     // Optional ElevenLabs & Model Config
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
+    val elevenLabsModelId: String = "eleven_v3",
+    val selectedGeminiVoiceName: String = "Aoede",
     val geminiModelId: String = "gemini-2.5-flash",
     val customInstructions: String = "",
     val onboardingCompleted: Boolean = false,
-    val permissionsSetupCompleted: Boolean = false
+    val permissionsSetupCompleted: Boolean = false,
+    // Preferences & Daily Routine
+    val personalityMode: PersonalityMode = PersonalityMode.CARE,
+    val replyDelaySeconds: Int = 0,
+    val replyLimit: Int = 0,
+    val defaultCountryCode: String = "880",
+    val wakeSleepEnabled: Boolean = true,
+    val dailyRoutineBreakfast: Boolean = false,
+    val dailyRoutineLunch: Boolean = false,
+    val dailyRoutineDinner: Boolean = false,
+    val dailyRoutineLateNight: Boolean = false
 )
 
 class SettingsManager(private val context: Context) {
@@ -232,10 +261,21 @@ class SettingsManager(private val context: Context) {
         val CHAR_VISIBLE = booleanPreferencesKey("char_visible")
         val ELEVEN_KEY = stringPreferencesKey("elevenlabs_api_key")
         val ELEVEN_VOICE = stringPreferencesKey("elevenlabs_voice_id")
+        val ELEVEN_MODEL = stringPreferencesKey("elevenlabs_model_id")
+        val GEMINI_VOICE_NAME = stringPreferencesKey("selected_gemini_voice_name")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
         val CUSTOM_INSTRUCTIONS = stringPreferencesKey("custom_instructions")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         val PERMISSIONS_SETUP_DONE = booleanPreferencesKey("permissions_setup_completed")
+        val PERSONALITY_MODE = stringPreferencesKey("personality_mode")
+        val REPLY_DELAY_SEC = intPreferencesKey("reply_delay_seconds")
+        val REPLY_LIMIT = intPreferencesKey("reply_limit")
+        val COUNTRY_CODE = stringPreferencesKey("default_country_code")
+        val WAKE_SLEEP_ENABLED = booleanPreferencesKey("wake_sleep_enabled")
+        val ROUTINE_BREAKFAST = booleanPreferencesKey("routine_breakfast")
+        val ROUTINE_LUNCH = booleanPreferencesKey("routine_lunch")
+        val ROUTINE_DINNER = booleanPreferencesKey("routine_dinner")
+        val ROUTINE_LATE_NIGHT = booleanPreferencesKey("routine_late_night")
     }
 
     val settings: Flow<AssistantSettings> = context.jarvisDataStore.data.map { prefs ->
@@ -331,10 +371,23 @@ class SettingsManager(private val context: Context) {
             characterVisible = prefs[Keys.CHAR_VISIBLE] ?: d.characterVisible,
             elevenLabsApiKey = prefs[Keys.ELEVEN_KEY] ?: "",
             elevenLabsVoiceId = prefs[Keys.ELEVEN_VOICE] ?: d.elevenLabsVoiceId,
+            elevenLabsModelId = prefs[Keys.ELEVEN_MODEL] ?: d.elevenLabsModelId,
+            selectedGeminiVoiceName = prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName,
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
-            permissionsSetupCompleted = prefs[Keys.PERMISSIONS_SETUP_DONE] ?: false
+            permissionsSetupCompleted = prefs[Keys.PERMISSIONS_SETUP_DONE] ?: false,
+            personalityMode = runCatching {
+                PersonalityMode.valueOf(prefs[Keys.PERSONALITY_MODE] ?: d.personalityMode.name)
+            }.getOrDefault(d.personalityMode),
+            replyDelaySeconds = prefs[Keys.REPLY_DELAY_SEC] ?: d.replyDelaySeconds,
+            replyLimit = prefs[Keys.REPLY_LIMIT] ?: d.replyLimit,
+            defaultCountryCode = prefs[Keys.COUNTRY_CODE] ?: d.defaultCountryCode,
+            wakeSleepEnabled = prefs[Keys.WAKE_SLEEP_ENABLED] ?: d.wakeSleepEnabled,
+            dailyRoutineBreakfast = prefs[Keys.ROUTINE_BREAKFAST] ?: false,
+            dailyRoutineLunch = prefs[Keys.ROUTINE_LUNCH] ?: false,
+            dailyRoutineDinner = prefs[Keys.ROUTINE_DINNER] ?: false,
+            dailyRoutineLateNight = prefs[Keys.ROUTINE_LATE_NIGHT] ?: false
         )
     }
 
@@ -443,10 +496,21 @@ class SettingsManager(private val context: Context) {
     suspend fun setCharacterVisible(enabled: Boolean) = editBool(Keys.CHAR_VISIBLE, enabled)
     suspend fun updateElevenLabsApiKey(key: String) = editString(Keys.ELEVEN_KEY, key.trim())
     suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
+    suspend fun updateElevenLabsModelId(modelId: String) = editString(Keys.ELEVEN_MODEL, modelId.trim().ifEmpty { "eleven_v3" })
+    suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, name.trim().ifEmpty { "Aoede" })
     suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().ifEmpty { "gemini-2.5-flash" })
     suspend fun updateCustomInstructions(text: String) = editString(Keys.CUSTOM_INSTRUCTIONS, text.trim().take(600))
     suspend fun setOnboardingCompleted(done: Boolean) = editBool(Keys.ONBOARDING_DONE, done)
     suspend fun setPermissionsSetupCompleted(done: Boolean) = editBool(Keys.PERMISSIONS_SETUP_DONE, done)
+    suspend fun updatePersonalityMode(mode: PersonalityMode) = editString(Keys.PERSONALITY_MODE, mode.name)
+    suspend fun updateReplyDelaySeconds(seconds: Int) = editInt(Keys.REPLY_DELAY_SEC, seconds.coerceIn(0, 120))
+    suspend fun updateReplyLimit(limit: Int) = editInt(Keys.REPLY_LIMIT, limit.coerceAtLeast(0))
+    suspend fun updateDefaultCountryCode(code: String) = editString(Keys.COUNTRY_CODE, code.filter { it.isDigit() }.ifEmpty { "880" })
+    suspend fun setWakeSleepEnabled(enabled: Boolean) = editBool(Keys.WAKE_SLEEP_ENABLED, enabled)
+    suspend fun setDailyRoutineBreakfast(enabled: Boolean) = editBool(Keys.ROUTINE_BREAKFAST, enabled)
+    suspend fun setDailyRoutineLunch(enabled: Boolean) = editBool(Keys.ROUTINE_LUNCH, enabled)
+    suspend fun setDailyRoutineDinner(enabled: Boolean) = editBool(Keys.ROUTINE_DINNER, enabled)
+    suspend fun setDailyRoutineLateNight(enabled: Boolean) = editBool(Keys.ROUTINE_LATE_NIGHT, enabled)
 
     private suspend fun editString(key: Preferences.Key<String>, value: String) {
         context.jarvisDataStore.edit { it[key] = value }

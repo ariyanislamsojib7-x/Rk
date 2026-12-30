@@ -6,16 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.ai.GeminiService
+import com.example.ai.MISSING_GEMINI_API_KEY_ERROR
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "TermuxBridge"
@@ -33,25 +28,10 @@ sealed interface TermuxLaunchResult {
     data class CopiedOnly(val message: String) : TermuxLaunchResult
 }
 
-class TermuxBridge(private val context: Context) {
-
-    private val aiClient by lazy {
-        Firebase.ai(
-            backend = GenerativeBackend.googleAI(),
-            useLimitedUseAppCheckTokens = true
-        )
-    }
-
-    private val termuxModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                maxOutputTokens = 1024
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            }
-        )
-    }
+class TermuxBridge(
+    private val context: Context,
+    private val geminiService: GeminiService = GeminiService()
+) {
 
     fun isTermuxInstalled(): Boolean = try {
         context.packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
@@ -62,17 +42,29 @@ class TermuxBridge(private val context: Context) {
         false
     }
 
-    suspend fun generateCommand(userGoal: String): Result<TermuxCommandPlan> = withContext(Dispatchers.IO) {
+    suspend fun generateCommand(
+        userGoal: String,
+        apiKey: String = "",
+        modelId: String = GeminiService.MODEL_FAST
+    ): Result<TermuxCommandPlan> = withContext(Dispatchers.IO) {
         try {
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalStateException(MISSING_GEMINI_API_KEY_ERROR))
+            }
             val prompt = """
                 Convert this user request into a safe, working Termux bash command sequence.
                 Return ONLY valid JSON:
                 {"command": "...", "explanation": "short explanation in user language (bn/en)", "isPotentiallyDestructive": false}
                 User request: $userGoal
             """.trimIndent()
-            val text = withTimeout(18_000L) {
-                termuxModel.generateContent(prompt).text.orEmpty()
-            }
+            val text = geminiService.generateRawText(
+                apiKey = apiKey,
+                modelId = modelId,
+                prompt = prompt,
+                responseMimeType = "application/json",
+                maxOutputTokens = 1024,
+                timeoutMs = 18_000
+            )
             val json = JSONObject(text)
             val cmd = json.optString("command", "").trim()
             if (cmd.isEmpty()) {

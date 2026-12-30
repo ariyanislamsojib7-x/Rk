@@ -131,7 +131,7 @@ fun SettingsHubScreen(
         val items: List<Triple<String, String, Pair<ImageVector, () -> Unit>>> = listOf(
             Triple("1. General Settings", "Assistant name, owner name & instructions", Icons.Rounded.Settings to { onNavigate(TaspiyaScreen.PROFILE) }),
             Triple("2. AI Configuration", "Model: ${settings.geminiModelId}", Icons.Rounded.AutoAwesome to { onNavigate(TaspiyaScreen.API_CONFIG) }),
-            Triple("3. Gemini API", "Built-in Firebase AI Logic (no key required)", Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
+            Triple("3. Gemini API Key", if (settings.customGeminiKey.isNotBlank()) "Key configured (Direct API)" else "Paste key to activate voice & AI", Icons.Rounded.Key to { onNavigate(TaspiyaScreen.API_CONFIG) }),
             Triple("4. ElevenLabs API", if (settings.elevenLabsApiKey.isNotBlank()) "Key configured" else "Optional neural voice key", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.API_CONFIG) }),
             Triple("5. Voice Settings", "${settings.voiceProvider.label} • ${settings.voiceStyle.label}", Icons.Rounded.RecordVoiceOver to { onNavigate(TaspiyaScreen.SETTINGS) }),
             Triple("6. Wake Word Settings", "\"${settings.wakeWord}\" / \"${settings.sleepWord}\"", Icons.Rounded.WifiTethering to { onNavigate(TaspiyaScreen.SETTINGS) }),
@@ -186,7 +186,9 @@ fun ApiConfigScreen(
     settings: AssistantSettings,
     testStatus: String,
     testError: String?,
-    onSaveElevenLabs: (apiKey: String, voiceId: String) -> Unit,
+    onSaveGeminiKey: (String) -> Unit,
+    onSaveGroqKey: (String) -> Unit,
+    onSaveElevenLabs: (apiKey: String, voiceId: String, modelId: String) -> Unit,
     onSelectVoiceProvider: (VoiceProviderMode) -> Unit,
     onSaveGeminiModel: (String) -> Unit,
     onSaveCustomInstructions: (String) -> Unit,
@@ -194,10 +196,16 @@ fun ApiConfigScreen(
     onTestGemini: () -> Unit,
     onBack: () -> Unit
 ) {
-    var elevenKey by remember { mutableStateOf(settings.elevenLabsApiKey) }
-    var elevenVoice by remember { mutableStateOf(settings.elevenLabsVoiceId) }
-    var modelInput by remember { mutableStateOf(settings.geminiModelId) }
-    var instructions by remember { mutableStateOf(settings.customInstructions) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var geminiKey by remember(settings.customGeminiKey) { mutableStateOf(settings.customGeminiKey) }
+    var showGeminiKey by remember { mutableStateOf(false) }
+    var groqKey by remember(settings.customGroqKey) { mutableStateOf(settings.customGroqKey) }
+    var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
+    var elevenVoice by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
+    var elevenModel by remember(settings.elevenLabsModelId) { mutableStateOf(settings.elevenLabsModelId) }
+    var modelInput by remember(settings.geminiModelId) { mutableStateOf(settings.geminiModelId) }
+    var instructions by remember(settings.customInstructions) { mutableStateOf(settings.customInstructions) }
+    val hasGeminiKey = settings.customGeminiKey.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -208,11 +216,86 @@ fun ApiConfigScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenTopHeader(
-            title = "API & AI Config",
-            subtitle = "Gemini AI, ElevenLabs Voice & Custom Instructions",
+            title = "API Key",
+            subtitle = "Connect Gemini API directly (No Firebase)",
             onBack = onBack,
             testTagPrefix = "api_config"
         )
+
+        // Primary Gemini API Key Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = if (hasGeminiKey) StatusEmerald.copy(alpha = 0.6f) else com.example.ui.theme.StatusAmber.copy(alpha = 0.7f)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Gemini API Key",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (hasGeminiKey) StatusEmerald else com.example.ui.theme.StatusAmber
+                )
+                StatusBadge(
+                    label = if (hasGeminiKey) "ONLINE" else "KEY NEEDED",
+                    color = if (hasGeminiKey) StatusEmerald else com.example.ui.theme.StatusAmber
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Paste your Gemini API key below to activate Voice, Chat, Camera Vision, Builder, and Termux AI. Stored privately on this device only (no Firebase).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = geminiKey,
+                onValueChange = { geminiKey = it },
+                label = { Text("Paste Gemini API key (AIza...)") },
+                visualTransformation = if (showGeminiKey) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    androidx.compose.material3.IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                        Text(if (showGeminiKey) "Hide" else "Show", style = MaterialTheme.typography.labelSmall)
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("api_gemini_key_input")
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSaveGeminiKey(geminiKey) },
+                    modifier = Modifier.weight(1.2f).heightIn(min = 48.dp).testTag("api_gemini_save_btn")
+                ) {
+                    Text("Save & Connect")
+                }
+                OutlinedButton(
+                    onClick = onTestGemini,
+                    modifier = Modifier.weight(0.9f).heightIn(min = 48.dp)
+                ) {
+                    Text("Test Key")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        val intent = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://aistudio.google.com/apikey")
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("Get free Gemini API key (AI Studio)")
+            }
+        }
+
+        if (testStatus.isNotBlank()) Text(testStatus, color = StatusEmerald, style = MaterialTheme.typography.bodySmall)
+        if (!testError.isNullOrBlank()) Text(testError, color = StatusCoral, style = MaterialTheme.typography.bodySmall)
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Text("Voice Engine Provider", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
@@ -239,14 +322,21 @@ fun ApiConfigScreen(
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Gemini AI (Firebase AI Logic)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = StatusEmerald)
-            Spacer(Modifier.height(4.dp))
-            Text("Built-in via Firebase App Check — no API key required.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
+            Text("Gemini Model & Optional Groq Backup", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = modelInput,
                 onValueChange = { modelInput = it },
-                label = { Text("Preferred Gemini Model") },
+                label = { Text("Preferred Gemini Model (e.g., gemini-2.5-flash)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = groqKey,
+                onValueChange = { groqKey = it },
+                label = { Text("Optional Groq API Key (backup)") },
+                visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -255,8 +345,8 @@ fun ApiConfigScreen(
                 Button(onClick = { onSaveGeminiModel(modelInput) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                     Text("Save Model")
                 }
-                OutlinedButton(onClick = onTestGemini, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Test Gemini")
+                OutlinedButton(onClick = { onSaveGroqKey(groqKey) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text("Save Groq")
                 }
             }
         }
@@ -281,9 +371,17 @@ fun ApiConfigScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = elevenModel,
+                onValueChange = { elevenModel = it },
+                label = { Text("Model ID (default: eleven_v3)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { onSaveElevenLabs(elevenKey, elevenVoice) },
+                    onClick = { onSaveElevenLabs(elevenKey, elevenVoice, elevenModel) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Save Keys") }
                 OutlinedButton(

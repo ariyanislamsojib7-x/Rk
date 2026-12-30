@@ -17,12 +17,14 @@ class TaskPlanner(private val toolRegistry: ToolRegistry) {
         hasCallPermission: Boolean,
         hasAttachedImage: Boolean
     ): String = buildString {
-        appendLine("You are ${settings.assistantName}, a native Android AI assistant. Convert Bengali, Hindi, English, or Banglish commands into JSON tool calls. Style: ${settings.personalityNote}")
+        appendLine("You are ${settings.assistantName}, a native Android AI assistant. Convert Bengali, Hindi, Arabic, Nepali, English, or Banglish commands into JSON tool calls. Personality: ${settings.personalityMode.promptHint} Style: ${settings.personalityNote}")
         val langRule = when (settings.languageMode) {
             LanguageMode.BENGALI -> "Always reply in natural Bengali (বাংলা)."
             LanguageMode.HINDI -> "Always reply in natural Hindi (हिन्दी)."
+            LanguageMode.ARABIC -> "Always reply in natural Arabic (العربية)."
+            LanguageMode.NEPALI -> "Always reply in natural Nepali (नेपाली)."
             LanguageMode.ENGLISH -> "Always reply in concise English."
-            LanguageMode.AUTO -> "Reply in Bengali for Bengali/Banglish input, Hindi for Hindi input, else crisp English."
+            LanguageMode.AUTO -> "Reply in Bengali for Bengali/Banglish input, Hindi for Hindi input, Arabic for Arabic, Nepali for Nepali, else crisp English."
         }
         appendLine("LANG: $langRule")
         if (settings.customInstructions.isNotBlank()) {

@@ -1,275 +1,179 @@
 package com.example.ai
 
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
 import com.example.tools.AiPlanResponse
 import com.example.tools.MemorySuggestion
 import com.example.tools.PlannedToolCall
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
-import org.json.JSONException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 private const val TAG = "GeminiService"
-private const val PRIMARY_FAST_TIMEOUT_MS = 10_000L
-private const val PRIMARY_VISION_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 25_000L
+const val MISSING_GEMINI_API_KEY_ERROR = "Paste your Gemini API key first (menu > API Key)."
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-    "something unexpected",
-    "unexpected error",
-    "empty plan",
-    "terminated",
-    "connection reset",
-    "broken pipe",
-    "timed out",
-    "try again"
+data class ChatTurn(
+    val role: String, // "user" or "model"
+    val text: String
 )
 
+/**
+ * Direct Gemini Developer REST API client (no Firebase / no App Check).
+ * Uses the user's own API key stored locally in DataStore.
+ */
 class GeminiService {
 
-    private val planSchema = Schema.obj(
-        properties = mapOf(
-            "spokenReply" to Schema.string(description = "Short natural spoken reply in user language (bn/en)."),
-            "displayReply" to Schema.string(description = "Concise HUD reply; state Android limits truthfully."),
-            "detectedLanguage" to Schema.enumeration(
-                values = listOf("bn", "en", "mixed"),
-                description = "Detected language."
-            ),
-            "clarificationNeeded" to Schema.boolean(description = "True if ambiguous and clarification needed."),
-            "toolCalls" to Schema.array(
-                items = Schema.obj(
-                    properties = mapOf(
-                        "toolName" to Schema.string(description = "Registered tool name."),
-                        "paramsJson" to Schema.string(description = "JSON object string of params."),
-                        "requiresConfirmation" to Schema.boolean(description = "True for sensitive actions.")
-                    )
-                ),
-                description = "Tools to execute; empty if none."
-            ),
-            "memorySuggestionCategory" to Schema.string(description = "Short category if saving user preference.", nullable = true),
-            "memorySuggestionContent" to Schema.string(description = "Concise memory text to save.", nullable = true)
-        ),
-        optionalProperties = listOf("memorySuggestionCategory", "memorySuggestionContent")
-    )
+    companion object {
+        const val MODEL_FAST = "gemini-2.5-flash"
+        const val MODEL_FLASH_LITE = "gemini-2.5-flash-lite"
+        const val MODEL_PRO_THINKING = "gemini-2.5-pro"
 
-    private fun buildPlanConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = planSchema
-        maxOutputTokens = maxTokens
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private fun buildTextConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
-        maxOutputTokens = maxTokens
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    // Use limited-use App Check tokens so Firebase AI Logic succeeds both with and without Replay Protection enforced.
-    private val aiClient by lazy {
-        Firebase.ai(
-            backend = GenerativeBackend.googleAI(),
-            useLimitedUseAppCheckTokens = true
-        )
-    }
-
-    // Ultra-fast model for text-only interactive commands (supports ThinkingLevel.MINIMAL).
-    private val fastPlanModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildPlanConfig(ThinkingLevel.MINIMAL, maxTokens = 2048)
-        )
-    }
-
-    // Higher-capacity model for image commands or failover (requires ThinkingLevel.LOW, never MINIMAL).
-    private val heavyPlanModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildPlanConfig(ThinkingLevel.LOW, maxTokens = 3072)
-        )
-    }
-
-    // Deeper reasoning model when the user enables "Think harder" from the + composer menu.
-    private val deepPlanModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildPlanConfig(ThinkingLevel.MEDIUM, maxTokens = 4096)
-        )
-    }
-
-    private val primaryVisionModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildTextConfig(ThinkingLevel.LOW, maxTokens = 2048)
-        )
-    }
-
-    private val fallbackVisionModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildTextConfig(ThinkingLevel.MINIMAL, maxTokens = 2048)
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        val message = e.message.orEmpty().lowercase()
-        if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-            return false
-        }
-        if (e is RequestTimeoutException ||
-            e is QuotaExceededException ||
-            e is IOException ||
-            e is JSONException ||
-            e is IllegalStateException
-        ) {
-            return true
-        }
-        val simpleName = e.javaClass.simpleName
-        if (simpleName == "UnknownException" ||
-            simpleName == "SerializationException" ||
-            simpleName == "ResponseStoppedException" ||
-            simpleName == "InvalidStateException"
-        ) {
-            return true
-        }
-        if (e is ServerException) {
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-    }
-
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        primaryLabel: String,
-        fallback: GenerativeModel,
-        fallbackLabel: String,
-        primaryTimeoutMs: Long,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        val startMs = System.currentTimeMillis()
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }.also {
-                Log.d(TAG, "Primary ($primaryLabel) completed in ${System.currentTimeMillis() - startMs}ms")
+        fun normalizeModelId(raw: String): String {
+            val clean = raw.trim()
+            return when {
+                clean.isBlank() -> MODEL_FAST
+                clean.contains("pro", ignoreCase = true) || clean.contains("thinking", ignoreCase = true) -> MODEL_PRO_THINKING
+                clean.contains("lite", ignoreCase = true) -> MODEL_FLASH_LITE
+                else -> clean
             }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary ($primaryLabel) timed out after ${primaryTimeoutMs}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary ($primaryLabel) hit transient failure; falling back", e)
         }
-        val fallbackStartMs = System.currentTimeMillis()
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }.also {
-            Log.d(TAG, "Fallback ($fallbackLabel) completed in ${System.currentTimeMillis() - fallbackStartMs}ms")
+    }
+
+    suspend fun generateRawText(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+        responseMimeType: String? = null,
+        maxOutputTokens: Int = 4096,
+        timeoutMs: Int = 35_000
+    ): String = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            throw IllegalStateException(MISSING_GEMINI_API_KEY_ERROR)
         }
+        val model = normalizeModelId(modelId)
+        val body = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().apply { put("text", prompt) })
+                    })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("maxOutputTokens", maxOutputTokens)
+                if (!responseMimeType.isNullOrBlank()) {
+                    put("responseMimeType", responseMimeType)
+                }
+            })
+        }
+        callGenerateContent(cleanKey, model, body, timeoutMs)
+    }
+
+    suspend fun testConnection(apiKey: String, modelId: String): Result<String> = runCatching {
+        generateRawText(
+            apiKey = apiKey,
+            modelId = modelId,
+            prompt = "Reply in one short friendly sentence saying TASFIA AI Gemini API key is connected.",
+            maxOutputTokens = 128,
+            timeoutMs = 15_000
+        )
     }
 
     suspend fun planCommand(
+        apiKey: String,
+        modelId: String,
+        groqApiKey: String = "",
         systemPrompt: String,
-        recentHistory: List<Content>,
+        recentHistory: List<ChatTurn>,
         userInput: String,
         attachedImage: Bitmap? = null,
         thinkHarder: Boolean = false,
         onFirstChunk: () -> Unit = {}
-    ): AiPlanResponse {
-        val hasImage = attachedImage != null
-        val useHeavy = hasImage || thinkHarder
-        val primary = when {
-            thinkHarder -> deepPlanModel
-            hasImage -> heavyPlanModel
-            else -> fastPlanModel
+    ): AiPlanResponse = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            throw IllegalStateException(MISSING_GEMINI_API_KEY_ERROR)
         }
-        val primaryLabel = when {
-            thinkHarder -> "gemini-4-hydrogen (medium)"
-            hasImage -> "gemini-4-hydrogen"
-            else -> "gemini-3.5-flash-lite"
-        }
-        val fallback = if (useHeavy) fastPlanModel else heavyPlanModel
-        val fallbackLabel = if (useHeavy) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
-        val primaryTimeout = if (useHeavy) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_FAST_TIMEOUT_MS
 
-        return runWithFallback(
-            primary = primary,
-            primaryLabel = primaryLabel,
-            fallback = fallback,
-            fallbackLabel = fallbackLabel,
-            primaryTimeoutMs = primaryTimeout
-        ) { model ->
-            val combinedUserPrompt = "$systemPrompt\nUSER:\n$userInput"
-            val userContent = content("user") {
-                if (attachedImage != null) {
-                    image(attachedImage)
-                }
-                text(combinedUserPrompt)
-            }
-            val flow = if (recentHistory.isEmpty()) {
-                model.generateContentStream(userContent)
-            } else {
-                model.startChat(history = recentHistory).sendMessageStream(userContent)
-            }
-            val buffer = StringBuilder()
-            var sawChunk = false
-            flow.collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    if (!sawChunk) {
-                        sawChunk = true
-                        onFirstChunk()
-                    }
-                    buffer.append(delta)
-                }
-            }
-            val rawJson = buffer.toString()
-            if (rawJson.isBlank()) {
-                throw IllegalStateException("Gemini returned an empty plan response.")
-            }
-            parsePlanJson(rawJson)
+        val targetModel = if (thinkHarder) MODEL_PRO_THINKING else normalizeModelId(modelId)
+        val contentsArray = JSONArray()
+        recentHistory.forEach { turn ->
+            contentsArray.put(JSONObject().apply {
+                put("role", if (turn.role == "user") "user" else "model")
+                put("parts", JSONArray().apply {
+                    put(JSONObject().apply { put("text", turn.text) })
+                })
+            })
         }
+        val userParts = JSONArray().apply {
+            if (attachedImage != null) {
+                put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", "image/jpeg")
+                        put("data", bitmapToBase64Jpeg(attachedImage))
+                    })
+                })
+            }
+            put(JSONObject().apply {
+                put("text", "$systemPrompt\n\nReturn ONLY a strict JSON object matching:\n{\"spokenReply\":\"...\",\"displayReply\":\"...\",\"detectedLanguage\":\"bn|en|hi|ar|ne|mixed\",\"clarificationNeeded\":false,\"toolCalls\":[{\"toolName\":\"...\",\"paramsJson\":\"{}\",\"requiresConfirmation\":false}],\"memorySuggestionCategory\":null,\"memorySuggestionContent\":null}\n\nUSER:\n$userInput")
+            })
+        }
+        contentsArray.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", userParts)
+        })
+
+        val requestBody = JSONObject().apply {
+            put("contents", contentsArray)
+            put("generationConfig", JSONObject().apply {
+                put("responseMimeType", "application/json")
+                put("maxOutputTokens", if (thinkHarder) 4096 else 2048)
+            })
+        }
+
+        val rawJson = try {
+            onFirstChunk()
+            callGenerateContent(cleanKey, targetModel, requestBody, if (attachedImage != null) 25_000 else 18_000)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Try fallback model once if primary fails due to unavailable model / 429 / 503
+            val msg = e.message.orEmpty()
+            val shouldFallbackModel = targetModel != MODEL_FAST && (msg.contains("404") || msg.contains("503") || msg.contains("429"))
+            if (shouldFallbackModel) {
+                Log.w(TAG, "Primary model $targetModel failed; falling back to $MODEL_FAST")
+                callGenerateContent(cleanKey, MODEL_FAST, requestBody, 20_000)
+            } else if (groqApiKey.isNotBlank() && attachedImage == null) {
+                Log.w(TAG, "Gemini failed; trying optional Groq backup key")
+                callGroqChat(groqApiKey.trim(), "$systemPrompt\nUSER:\n$userInput")
+            } else {
+                throw e
+            }
+        }
+
+        parsePlanJson(extractJsonObject(rawJson))
     }
 
     suspend fun analyzeScreenOrImage(
+        apiKey: String,
+        modelId: String = MODEL_FAST,
         prompt: String,
         screenTextSummary: String?,
         image: Bitmap? = null,
         onPartial: (String) -> Unit = {}
-    ): String {
+    ): String = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            throw IllegalStateException(MISSING_GEMINI_API_KEY_ERROR)
+        }
         val fullPrompt = buildString {
             appendLine(prompt)
             if (!screenTextSummary.isNullOrBlank()) {
@@ -278,35 +182,183 @@ class GeminiService {
                 appendLine(screenTextSummary)
             }
         }
-        return runWithFallback(
-            primary = primaryVisionModel,
-            primaryLabel = "gemini-4-hydrogen",
-            fallback = fallbackVisionModel,
-            fallbackLabel = "gemini-3.5-flash-lite",
-            primaryTimeoutMs = PRIMARY_VISION_TIMEOUT_MS
-        ) { model ->
-            val input = content("user") {
-                if (image != null) {
-                    image(image)
+        val parts = JSONArray().apply {
+            if (image != null) {
+                put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", "image/jpeg")
+                        put("data", bitmapToBase64Jpeg(image))
+                    })
+                })
+            }
+            put(JSONObject().apply { put("text", fullPrompt) })
+        }
+        val body = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", parts)
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("maxOutputTokens", 1536)
+            })
+        }
+        val model = normalizeModelId(modelId)
+        val result = try {
+            callGenerateContent(cleanKey, model, body, 25_000)
+        } catch (e: Exception) {
+            if (model != MODEL_FAST) {
+                callGenerateContent(cleanKey, MODEL_FAST, body, 25_000)
+            } else {
+                throw e
+            }
+        }
+        onPartial(result)
+        result
+    }
+
+    private fun callGenerateContent(
+        apiKey: String,
+        model: String,
+        body: JSONObject,
+        timeoutMs: Int
+    ): String {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 12_000
+            readTimeout = timeoutMs
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val apiErrMsg = runCatching {
+                    JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("")
+                if (code == 400 && apiErrMsg.contains("API key", ignoreCase = true)) {
+                    throw IllegalStateException("Invalid Gemini API key. Check it in menu > API Key.")
                 }
-                text(fullPrompt)
-            }
-            val buffer = StringBuilder()
-            model.generateContentStream(input).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onPartial(buffer.toString())
+                if (code == 401 || code == 403) {
+                    throw IllegalStateException("Gemini API key rejected (HTTP $code). Check menu > API Key.")
                 }
+                throw IllegalStateException(
+                    apiErrMsg.ifBlank { "Gemini API error (HTTP $code)." }
+                )
             }
-            buffer.toString().ifBlank {
-                throw IllegalStateException("Gemini returned an empty analysis.")
+            val root = JSONObject(raw)
+            val text = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.let { partsArr ->
+                    buildString {
+                        for (i in 0 until partsArr.length()) {
+                            val p = partsArr.optJSONObject(i) ?: continue
+                            if (!p.optBoolean("thought", false)) {
+                                append(p.optString("text", ""))
+                            }
+                        }
+                    }
+                }.orEmpty().trim()
+            if (text.isBlank()) {
+                throw IllegalStateException("Gemini returned an empty response.")
             }
+            text
+        } finally {
+            conn.disconnect()
         }
     }
 
+    private fun callGroqChat(groqKey: String, prompt: String): String {
+        val conn = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 18_000
+            setRequestProperty("Authorization", "Bearer $groqKey")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        return try {
+            val payload = JSONObject().apply {
+                put("model", "llama-3.3-70b-versatile")
+                put("response_format", JSONObject().apply { put("type", "json_object") })
+                put("messages", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", prompt)
+                    })
+                })
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Groq API error (HTTP $code).")
+            }
+            JSONObject(raw)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+                .ifBlank { throw IllegalStateException("Groq returned empty reply.") }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
+        val maxDim = 1024
+        val scale = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+            maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
+        } else {
+            1f
+        }
+        val resized = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (resized !== bitmap) resized.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+    }
+
     private fun parsePlanJson(rawJson: String): AiPlanResponse {
-        val json = JSONObject(rawJson)
+        val json = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return AiPlanResponse(
+                spokenReply = rawJson.take(220),
+                displayReply = rawJson,
+                detectedLanguage = "en",
+                toolCalls = emptyList(),
+                clarificationNeeded = false,
+                memorySuggestion = null
+            )
         val spoken = json.optString("spokenReply", "I processed your request.")
         val display = json.optString("displayReply", spoken)
         val language = json.optString("detectedLanguage", "en")

@@ -52,6 +52,13 @@ import com.example.ui.theme.StatusEmerald
 @Composable
 fun RemindersScreen(
     reminders: List<ReminderEntity>,
+    notificationsAllowed: Boolean = true,
+    breakfastEnabled: Boolean = false,
+    lunchEnabled: Boolean = false,
+    dinnerEnabled: Boolean = false,
+    lateNightEnabled: Boolean = false,
+    onAllowNotifications: () -> Unit = {},
+    onToggleRoutine: (String, Boolean) -> Unit = { _, _ -> },
     onAdd: (title: String, timeText: String) -> Unit,
     onToggleDone: (Long, Boolean) -> Unit,
     onDelete: (Long) -> Unit,
@@ -59,105 +66,183 @@ fun RemindersScreen(
 ) {
     var title by remember { mutableStateOf("") }
     var timeText by remember { mutableStateOf("") }
+    val quickChips = listOf(
+        "In 10 min", "In 30 min", "In 1 hour", "In 3 hours", "Tonight 9 PM", "Tomorrow 8 AM"
+    )
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ScreenTopHeader(
-            title = "Reminders",
-            subtitle = "${reminders.count { !it.isDone }} pending tasks",
-            onBack = onBack,
-            testTagPrefix = "reminders"
-        )
-
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Reminder title") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("reminder_title_input")
+        item {
+            ScreenTopHeader(
+                title = "Reminders",
+                subtitle = "${reminders.count { !it.isDone }} pending tasks",
+                onBack = onBack,
+                testTagPrefix = "reminders"
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = timeText,
-                    onValueChange = { timeText = it },
-                    label = { Text("When (e.g., 8:30 PM)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("reminder_time_input")
-                )
-                Button(
-                    onClick = {
-                        if (title.isNotBlank()) {
-                            onAdd(title, timeText)
-                            title = ""
-                            timeText = ""
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 52.dp).testTag("reminder_add_btn")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add reminder")
+        }
+
+        if (!notificationsAllowed) {
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = com.example.ui.theme.StatusAmber.copy(alpha = 0.7f)) {
+                    Text(
+                        "Notifications are turned off. Allow notifications so Tasfia can alert you on time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.example.ui.theme.StatusAmber
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = onAllowNotifications, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Allow notifications")
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Reminder title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("reminder_title_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it },
+                        label = { Text("When (e.g., 8:30 PM)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("reminder_time_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (title.isNotBlank()) {
+                                onAdd(title, timeText)
+                                title = ""
+                                timeText = ""
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 52.dp).testTag("reminder_add_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add reminder")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Quick Add", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickChips.take(3).forEach { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            onClick = { timeText = chip },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Text(chip, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickChips.drop(3).forEach { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            onClick = { timeText = chip },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Text(chip, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Daily Routine (দৈনিক রুটিন)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                listOf(
+                    Triple("breakfast", "Morning Breakfast • 8:00 AM", breakfastEnabled),
+                    Triple("lunch", "Lunch • 2:00 PM", lunchEnabled),
+                    Triple("dinner", "Dinner • 8:00 PM", dinnerEnabled),
+                    Triple("late_night", "Late Night • 12:00 AM", lateNightEnabled)
+                ).forEach { (slot, label, checked) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(
+                            checked = checked,
+                            onCheckedChange = { onToggleRoutine(slot, it) }
+                        )
+                    }
+                }
+            }
+        }
 
         if (reminders.isEmpty()) {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        "No reminders yet. Add one above to stay on track.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "No reminders yet. Add one above or turn on a Daily Routine.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(reminders, key = { it.id }) { item ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+            items(reminders, key = { it.id }) { item ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = item.isDone,
-                                onCheckedChange = { onToggleDone(item.id, it) }
+                        Checkbox(
+                            checked = item.isDone,
+                            onCheckedChange = { onToggleDone(item.id, it) }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = item.timeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(onClick = { onDelete(item.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete reminder", tint = StatusCoral)
-                            }
+                            Text(
+                                text = item.timeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { onDelete(item.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete reminder", tint = StatusCoral)
                         }
                     }
                 }

@@ -54,10 +54,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ai.configureAppCheck
 import com.example.core.JarvisCore
 import com.example.core.SystemEvent
+import com.example.data.VoiceProviderMode
 import com.example.services.ForegroundAssistantService
 import com.example.tools.AttachedMedia
 import com.example.ui.AiEngineScreen
@@ -68,18 +70,25 @@ import com.example.ui.BuilderScreen
 import com.example.ui.CameraVisionScreen
 import com.example.ui.CharacterCustomizationScreen
 import com.example.ui.CharacterShowcaseScreen
+import com.example.ui.ChooseCharacterDialog
 import com.example.ui.CompanionHomeScreen
 import com.example.ui.CoreScreen
 import com.example.ui.GitHubScreen
 import com.example.ui.HistoryScreen
 import com.example.ui.InfoPolicyScreen
 import com.example.ui.JarvisConfirmationDialog
+import com.example.ui.LanguageScreen
 import com.example.ui.MessExpensesScreen
 import com.example.ui.MessagesCallsScreen
+import com.example.ui.MissingApiKeyWarningDialog
 import com.example.ui.OnboardingScreen
 import com.example.ui.PermissionsHubScreen
+import com.example.ui.PreferencesScreen
 import com.example.ui.ProfileScreen
 import com.example.ui.RemindersScreen
+import com.example.ui.SavedPeopleScreen
+import com.example.ui.SelectModelDialog
+import com.example.ui.SelectVoiceDialog
 import com.example.ui.SettingsHubScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.SplashScreen
@@ -88,6 +97,7 @@ import com.example.ui.TaspiyaScreen
 import com.example.ui.ThemesScreen
 import com.example.ui.ToolsScreen
 import com.example.ui.VoiceAssistantScreen
+import com.example.ui.VoicePackScreen
 import com.example.ui.FeatureDirectoryScreen
 import com.example.ui.MessageAndSchedulerHubScreen
 import com.example.ui.QrAndDocStudioScreen
@@ -105,9 +115,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before UI or ViewModels.
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
 
@@ -188,6 +195,9 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     var pickingProfilePhoto by rememberSaveable { mutableStateOf(false) }
     var pickingZipForApk by rememberSaveable { mutableStateOf(false) }
     var pickingApkToInstall by rememberSaveable { mutableStateOf(false) }
+    var showSelectVoiceDialog by rememberSaveable { mutableStateOf(false) }
+    var showSelectModelDialog by rememberSaveable { mutableStateOf(false) }
+    var showChooseCharacterDialog by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = drawerState.isOpen || currentScreen != TaspiyaScreen.HOME) {
         if (drawerState.isOpen) {
@@ -249,6 +259,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val draftInput by jarvisCore.draftInput.collectAsStateWithLifecycle()
     val handsFreeActive by jarvisCore.handsFreeActive.collectAsStateWithLifecycle()
     val thinkHarder by jarvisCore.thinkHarder.collectAsStateWithLifecycle()
+    val savedPeople by jarvisCore.savedPeople.collectAsStateWithLifecycle()
+    val missingApiKeyWarning by jarvisCore.missingApiKeyWarning.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -378,6 +390,18 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                 onNavigate = { target ->
                     currentScreen = target
                     scope.launch { drawerState.close() }
+                },
+                onOpenSelectVoice = {
+                    scope.launch { drawerState.close() }
+                    showSelectVoiceDialog = true
+                },
+                onOpenSelectModel = {
+                    scope.launch { drawerState.close() }
+                    showSelectModelDialog = true
+                },
+                onOpenChooseCharacter = {
+                    scope.launch { drawerState.close() }
+                    showChooseCharacterDialog = true
                 },
                 onOpenCamera = {
                     scope.launch { drawerState.close() }
@@ -711,6 +735,17 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.REMINDERS -> RemindersScreen(
                     reminders = reminders,
+                    notificationsAllowed = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU || jarvisCore.permissionManager.hasNotifications(),
+                    breakfastEnabled = settings.dailyRoutineBreakfast,
+                    lunchEnabled = settings.dailyRoutineLunch,
+                    dinnerEnabled = settings.dailyRoutineDinner,
+                    lateNightEnabled = settings.dailyRoutineLateNight,
+                    onAllowNotifications = {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onToggleRoutine = { slot, enabled -> jarvisCore.toggleDailyRoutine(slot, enabled) },
                     onAdd = { title, timeText -> jarvisCore.addReminder(title, timeText) },
                     onToggleDone = { id, done -> jarvisCore.toggleReminderDone(id, done) },
                     onDelete = { id -> jarvisCore.deleteReminder(id) },
@@ -820,7 +855,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     busy = visionBusy,
                     resultText = visionResult,
                     errorText = visionError,
-                    onAnalyzeBitmap = { bmp, prompt -> jarvisCore.analyzeVisionBitmap(bmp, prompt) },
+                    onAnalyzeBitmap = { bmp, prompt, speakResult -> jarvisCore.analyzeVisionBitmap(bmp, prompt, speakResult) },
+                    onStopVoice = { jarvisCore.interruptSpeech() },
                     onPickPhoto = {
                         pickingProfilePhoto = false
                         photoPickerLauncher.launch(
@@ -834,13 +870,15 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     settings = settings,
                     testStatus = apiTestStatus,
                     testError = apiTestError,
-                    onSaveElevenLabs = { key, voiceId -> jarvisCore.saveElevenLabsConfig(key, voiceId) },
+                    onSaveGeminiKey = { jarvisCore.updateGeminiApiKeyAndConnect(it) },
+                    onSaveGroqKey = { jarvisCore.updateCustomGroqKey(it) },
+                    onSaveElevenLabs = { key, voiceId, modelId -> jarvisCore.saveElevenLabsConfig(key, voiceId, modelId) },
                     onSelectVoiceProvider = { jarvisCore.updateVoiceProvider(it) },
                     onSaveGeminiModel = { jarvisCore.updateGeminiModelId(it) },
                     onSaveCustomInstructions = { jarvisCore.updateCustomInstructions(it) },
                     onTestElevenLabs = { jarvisCore.testElevenLabsConnection(it) },
                     onTestGemini = { jarvisCore.testGeminiConnection() },
-                    onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 
                 TaspiyaScreen.SETTINGS_HUB -> SettingsHubScreen(
@@ -871,8 +909,8 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     sections = listOf(
                         "AndroidX & Jetpack Compose" to "Licensed under the Apache License, Version 2.0.",
                         "CameraX & Room & DataStore" to "Licensed under the Apache License, Version 2.0.",
-                        "Firebase AI Logic & App Check" to "Google Firebase SDK terms apply.",
-                        "Coil Image Loading & Coroutines" to "Licensed under the Apache License, Version 2.0."
+                        "Coil Image Loading & Coroutines" to "Licensed under the Apache License, Version 2.0.",
+                        "Direct Gemini REST API" to "Uses your own API key stored locally on this device (no Firebase)."
                     ),
                     onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
                 )
@@ -881,12 +919,52 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     title = "About & Diagnostics",
                     subtitle = "TASFIA AI v6.0 • System Health",
                     sections = listOf(
-                        "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, and Hindi.",
+                        "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
                         "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
-                        "Services Status" to "Accessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
+                        "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank()) "Connected" else "Missing"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
                     ),
                     onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
                 )
+
+                TaspiyaScreen.SAVED_PEOPLE -> SavedPeopleScreen(
+                    people = savedPeople,
+                    onAddPerson = { jarvisCore.addSavedPerson(it) },
+                    onDeletePerson = { jarvisCore.deleteSavedPerson(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.VOICE_PACK -> VoicePackScreen(
+                    settings = settings,
+                    onSelectVoiceProvider = { jarvisCore.updateVoiceProvider(it) },
+                    onSelectGeminiVoice = { jarvisCore.updateSelectedGeminiVoiceName(it) },
+                    onUpdatePitch = { jarvisCore.updateTtsPitch(it) },
+                    onSaveElevenLabs = { k, v, m -> jarvisCore.saveElevenLabsConfig(k, v, m) },
+                    onTestVoice = { jarvisCore.testAssistantVoice() },
+                    onOpenApiKey = { currentScreen = TaspiyaScreen.API_CONFIG },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.LANGUAGE -> LanguageScreen(
+                    selectedLanguage = settings.languageMode,
+                    onSelectLanguage = { jarvisCore.updateLanguageMode(it) },
+                    onBack = { currentScreen = TaspiyaScreen.HOME }
+                )
+
+                TaspiyaScreen.PREFERENCES -> {
+                    val kb = (messages.sumOf { it.text.length } + memories.sumOf { it.content.length + it.category.length } + notes.sumOf { it.title.length + it.body.length }) / 1024.0
+                    PreferencesScreen(
+                        settings = settings,
+                        savedMemoryKb = kb,
+                        onClearMemory = { jarvisCore.clearAllMemories() },
+                        onSelectPersonality = { jarvisCore.updatePersonalityMode(it) },
+                        onSelectReplyDelay = { jarvisCore.updateReplyDelaySeconds(it) },
+                        onSelectReplyLimit = { jarvisCore.updateReplyLimit(it) },
+                        onSaveCountryCode = { jarvisCore.updateDefaultCountryCode(it) },
+                        onToggleWakeSleep = { jarvisCore.setWakeSleepEnabled(it) },
+                        onOpenMessagesCalls = { currentScreen = TaspiyaScreen.MESSAGES_CALLS },
+                        onBack = { currentScreen = TaspiyaScreen.HOME }
+                    )
+                }
             }
             val showFloatingAi = currentScreen !in setOf(
                 TaspiyaScreen.HOME,
@@ -923,6 +1001,41 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
             confirmation = confirm,
             onApprove = { chosen -> jarvisCore.approvePendingConfirmation(chosen) },
             onCancel = { jarvisCore.cancelPendingConfirmation() }
+        )
+    }
+
+    missingApiKeyWarning?.let { msg ->
+        MissingApiKeyWarningDialog(
+            message = msg,
+            onOpenApiKey = { currentScreen = TaspiyaScreen.API_CONFIG },
+            onDismiss = { jarvisCore.dismissMissingApiKeyWarning() }
+        )
+    }
+
+    if (showSelectVoiceDialog) {
+        SelectVoiceDialog(
+            settings = settings,
+            onSelectGeminiVoice = { jarvisCore.updateVoiceProvider(VoiceProviderMode.GEMINI_VOICE) },
+            onSelectElevenLabs = { jarvisCore.updateVoiceProvider(VoiceProviderMode.ELEVENLABS) },
+            onOpenVoicePack = { currentScreen = TaspiyaScreen.VOICE_PACK },
+            onDismiss = { showSelectVoiceDialog = false }
+        )
+    }
+
+    if (showSelectModelDialog) {
+        SelectModelDialog(
+            selectedModelId = settings.geminiModelId,
+            onSelectModel = { jarvisCore.updateGeminiModelId(it) },
+            onDismiss = { showSelectModelDialog = false }
+        )
+    }
+
+    if (showChooseCharacterDialog) {
+        ChooseCharacterDialog(
+            settings = settings,
+            onSelectAvatar = { jarvisCore.updateCharacterAvatar(it) },
+            onSelectBackground = { jarvisCore.updateCharacterBackground(it) },
+            onDismiss = { showChooseCharacterDialog = false }
         )
     }
 }

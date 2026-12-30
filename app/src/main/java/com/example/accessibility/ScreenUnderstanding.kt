@@ -9,6 +9,8 @@ class ScreenUnderstanding(
     private val geminiService: GeminiService
 ) {
     suspend fun analyzeCurrentOrAttached(
+        apiKey: String,
+        modelId: String = GeminiService.MODEL_FAST,
         userQuestion: String,
         attachedBitmap: Bitmap? = null,
         languageMode: LanguageMode = LanguageMode.AUTO,
@@ -31,8 +33,10 @@ class ScreenUnderstanding(
         val langInstruction = when (languageMode) {
             LanguageMode.BENGALI -> "Respond clearly in natural Bengali (বাংলা)."
             LanguageMode.HINDI -> "Respond clearly in natural Hindi (हिन्दी)."
+            LanguageMode.ARABIC -> "Respond clearly in natural Arabic (العربية)."
+            LanguageMode.NEPALI -> "Respond clearly in natural Nepali (नेपाली)."
             LanguageMode.ENGLISH -> "Respond clearly in natural English."
-            LanguageMode.AUTO -> "Match the user's language (Bengali, Hindi, or concise English)."
+            LanguageMode.AUTO -> "Match the user's language (Bengali, Hindi, Arabic, Nepali, or concise English)."
         }
 
         val prompt = buildString {
@@ -47,6 +51,8 @@ class ScreenUnderstanding(
 
         return runCatching {
             geminiService.analyzeScreenOrImage(
+                apiKey = apiKey,
+                modelId = modelId,
                 prompt = prompt,
                 screenTextSummary = snapshot?.toPromptSummary(),
                 image = attachedBitmap,

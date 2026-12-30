@@ -86,7 +86,8 @@ fun CameraVisionScreen(
     busy: Boolean,
     resultText: String,
     errorText: String?,
-    onAnalyzeBitmap: (Bitmap, String) -> Unit,
+    onAnalyzeBitmap: (Bitmap, String, Boolean) -> Unit,
+    onStopVoice: () -> Unit = {},
     onPickPhoto: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -102,6 +103,10 @@ fun CameraVisionScreen(
     var activeMode by remember { mutableStateOf(VisionMode.DESCRIBE) }
     var customQuestion by remember { mutableStateOf("") }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var liveVisionActive by remember { mutableStateOf(false) }
+    var intervalSeconds by remember { mutableStateOf(5) }
+    var autoCapture by remember { mutableStateOf(true) }
+    var speakVoice by remember { mutableStateOf(true) }
 
     val imageCapture = remember {
         ImageCapture.Builder()
@@ -288,7 +293,7 @@ fun CameraVisionScreen(
 
                         val existing = capturedBitmap
                         if (existing != null) {
-                            onAnalyzeBitmap(existing, prompt)
+                            onAnalyzeBitmap(existing, prompt, speakVoice)
                         } else {
                             imageCapture.takePicture(
                                 ContextCompat.getMainExecutor(context),
@@ -298,7 +303,7 @@ fun CameraVisionScreen(
                                         image.close()
                                         if (bmp != null) {
                                             capturedBitmap = bmp
-                                            onAnalyzeBitmap(bmp, prompt)
+                                            onAnalyzeBitmap(bmp, prompt, speakVoice)
                                         }
                                     }
                                     override fun onError(exception: ImageCaptureException) {
@@ -318,25 +323,66 @@ fun CameraVisionScreen(
                     } else {
                         Icon(if (capturedBitmap != null) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (capturedBitmap != null) "Analyze" else "Capture & Ask")
+                        Text(if (capturedBitmap != null) "What do you see?" else "What do you see?")
                     }
+                }
+            }
+
+            // Live Vision controls row matching user screenshot
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { liveVisionActive = !liveVisionActive },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(if (liveVisionActive) "END CAMERA" else "START LIVE VISION")
+                }
+                OutlinedButton(
+                    onClick = { intervalSeconds = if (intervalSeconds == 1) 5 else 1 },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("PICTURES: ${intervalSeconds}s")
+                }
+                OutlinedButton(
+                    onClick = { autoCapture = !autoCapture },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("AUTO: ${if (autoCapture) "ON" else "OFF"}")
+                }
+                OutlinedButton(
+                    onClick = { speakVoice = !speakVoice },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("VOICE: ${if (speakVoice) "ON" else "OFF"}")
+                }
+                OutlinedButton(
+                    onClick = onStopVoice,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("STOP VOICE")
                 }
             }
         }
 
-        if (resultText.isNotBlank()) {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Tasfia Vision Result",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = StatusEmerald
+        // "What Tasfia sees" result box
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "What Tasfia sees",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (!errorText.isNullOrBlank()) StatusCoral else StatusEmerald
+            )
+            Spacer(Modifier.height(6.dp))
+            when {
+                !errorText.isNullOrBlank() -> Text(errorText, style = MaterialTheme.typography.bodyMedium, color = StatusCoral)
+                resultText.isNotBlank() -> Text(resultText, style = MaterialTheme.typography.bodyMedium)
+                else -> Text(
+                    "Tap \"What do you see?\" or pick an image to let Tasfia describe it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(resultText, style = MaterialTheme.typography.bodyMedium)
             }
-        }
-        if (!errorText.isNullOrBlank()) {
-            Text(errorText, style = MaterialTheme.typography.bodySmall, color = StatusCoral)
         }
 
         Spacer(Modifier.height(16.dp))

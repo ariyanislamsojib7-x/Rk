@@ -5,19 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.ai.GeminiService
+import com.example.ai.MISSING_GEMINI_API_KEY_ERROR
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -51,45 +43,26 @@ data class SavedProject(
     val modifiedAt: Long
 )
 
-class ProjectBuilderService(private val context: Context) {
+class ProjectBuilderService(
+    private val context: Context,
+    private val geminiService: GeminiService = GeminiService()
+) {
 
     private val projectsRoot: File
         get() = File(context.filesDir, "projects").apply { mkdirs() }
-
-    private val aiClient by lazy {
-        Firebase.ai(
-            backend = GenerativeBackend.googleAI(),
-            useLimitedUseAppCheckTokens = true
-        )
-    }
-
-    private val primaryBuilderModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-            }
-        )
-    }
-
-    private val fallbackBuilderModel by lazy {
-        aiClient.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            }
-        )
-    }
 
     suspend fun generateProject(
         prompt: String,
         template: ProjectTemplate,
         projectName: String,
+        apiKey: String = "",
+        modelId: String = GeminiService.MODEL_FAST,
         onProgress: (String) -> Unit
     ): Result<SavedProject> = withContext(Dispatchers.IO) {
         try {
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalStateException(MISSING_GEMINI_API_KEY_ERROR))
+            }
             val cleanPrompt = prompt.trim()
             if (cleanPrompt.isEmpty()) {
                 return@withContext Result.failure(IllegalArgumentException("Please describe the project or code you want."))
@@ -118,34 +91,14 @@ class ProjectBuilderService(private val context: Context) {
                 appendLine(cleanPrompt)
             }
 
-            val rawOutput = try {
-                withTimeout(45_000L) {
-                    val buf = StringBuilder()
-                    primaryBuilderModel.generateContentStream(fullInstruction).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buf.append(delta)
-                            onProgress("Generating (${buf.length} chars)…")
-                        }
-                    }
-                    buf.toString()
-                }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Builder primary timed out; switching to fast fallback")
-                onProgress("Switching to fast fallback model…")
-                withTimeout(40_000L) {
-                    val buf = StringBuilder()
-                    fallbackBuilderModel.generateContentStream(fullInstruction).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buf.append(delta)
-                            onProgress("Generating (${buf.length} chars)…")
-                        }
-                    }
-                    buf.toString()
-                }
-            }
+            onProgress("Generating project code with Gemini API…")
+            val rawOutput = geminiService.generateRawText(
+                apiKey = apiKey,
+                modelId = modelId,
+                prompt = fullInstruction,
+                maxOutputTokens = 8192,
+                timeoutMs = 55_000
+            )
 
             if (rawOutput.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("AI returned empty code output."))

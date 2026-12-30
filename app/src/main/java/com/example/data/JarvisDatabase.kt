@@ -101,6 +101,20 @@ data class ScheduledTaskEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "saved_people")
+data class SavedPersonEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val aliases: String = "",
+    val smsNumber: String = "",
+    val whatsappNumber: String = "",
+    val whatsappBusinessNumber: String = "",
+    val telegramHandle: String = "",
+    val messengerHandle: String = "",
+    val instagramHandle: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ConversationDao {
     @Query("SELECT * FROM conversation_messages ORDER BY timestamp ASC")
@@ -239,6 +253,18 @@ interface ScheduledTaskDao {
     suspend fun deleteById(id: Long)
 }
 
+@Dao
+interface SavedPersonDao {
+    @Query("SELECT * FROM saved_people ORDER BY name COLLATE NOCASE ASC")
+    fun observePeople(): Flow<List<SavedPersonEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(person: SavedPersonEntity): Long
+
+    @Query("DELETE FROM saved_people WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
 @Database(
     entities = [
         ConversationMessageEntity::class,
@@ -249,9 +275,10 @@ interface ScheduledTaskDao {
         LoanEntity::class,
         ClipboardEntity::class,
         NotificationLogEntity::class,
-        ScheduledTaskEntity::class
+        ScheduledTaskEntity::class,
+        SavedPersonEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class JarvisDatabase : RoomDatabase() {
@@ -264,6 +291,7 @@ abstract class JarvisDatabase : RoomDatabase() {
     abstract fun clipboardDao(): ClipboardDao
     abstract fun notificationLogDao(): NotificationLogDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun savedPersonDao(): SavedPersonDao
 
     companion object {
         @Volatile

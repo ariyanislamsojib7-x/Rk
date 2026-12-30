@@ -53,8 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.ai.getAppCheckDiagnostics
-import com.example.ai.verifyAppCheckToken
 import com.example.core.PermissionStatusItem
 import com.example.data.AssistantSettings
 import com.example.data.LanguageMode
@@ -93,19 +91,9 @@ fun SettingsScreen(
     onClearAllMemories: () -> Unit
 ) {
     val context = LocalContext.current
-    val diagnostics = remember(context) { getAppCheckDiagnostics(context) }
-
-    fun copyValue(label: String, value: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
-    }
-
     var nameDraft by remember(settings.assistantName) { mutableStateOf(settings.assistantName) }
     var wakeDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
     var personalityDraft by remember(settings.personalityNote) { mutableStateOf(settings.personalityNote) }
-    var tokenCheckStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var tokenCheckBusy by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -125,11 +113,12 @@ fun SettingsScreen(
             }
         }
 
-        // Phone-only Firebase App Check Setup Card (fixes GitHub Actions "Permission denied on the service.")
+        // Direct API Key Status Card (No Firebase)
         item {
+            val hasKey = settings.customGeminiKey.isNotBlank()
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = StatusAmber.copy(alpha = 0.55f),
+                borderColor = if (hasKey) StatusEmerald.copy(alpha = 0.55f) else StatusAmber.copy(alpha = 0.65f),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
             ) {
                 Row(
@@ -138,125 +127,24 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Key, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(18.dp))
-                        Text("FIREBASE APP CHECK", style = MaterialTheme.typography.labelMedium, color = StatusAmber)
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = if (hasKey) StatusEmerald else StatusAmber, modifier = Modifier.size(18.dp))
+                        Text("GEMINI API KEY MODE", style = MaterialTheme.typography.labelMedium, color = if (hasKey) StatusEmerald else StatusAmber)
                     }
                     StatusBadge(
-                        label = if (diagnostics.isDebugBuild) "DEBUG BUILD" else "RELEASE BUILD",
-                        color = if (diagnostics.isDebugBuild) StatusAmber else StatusEmerald
+                        label = if (hasKey) "CONNECTED" else "KEY REQUIRED",
+                        color = if (hasKey) StatusEmerald else StatusAmber
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (diagnostics.isDebugBuild) {
-                        "পিসি ছাড়াই ফিক্স করুন: নিচের Debug Token কপি করে Firebase Console → App Check → Apps → Manage debug tokens-এ যোগ করুন।"
+                    text = if (hasKey) {
+                        "Your private Gemini API key is saved on this device. Voice, Chat, and Camera Vision connect directly to Gemini without Firebase."
                     } else {
-                        "Release APK-এর জন্য নিচের SHA-1 ও SHA-256 কপি করে Firebase Project Settings → Android app-এ যোগ করুন।"
+                        "Paste your Gemini API key first (menu > API Key). Voice, Chat, and Vision stay locked until your API key is saved."
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = adaptiveBodyFont("বাংলা")
-                    ),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(Modifier.height(8.dp))
-                DiagnosticCopyBox(
-                    label = "Project ID",
-                    value = diagnostics.projectId,
-                    copyTag = "copy_project_id",
-                    onCopy = { copyValue("Project ID", diagnostics.projectId) }
-                )
-                if (diagnostics.isDebugBuild) {
-                    Spacer(Modifier.height(6.dp))
-                    if (!diagnostics.debugToken.isNullOrBlank()) {
-                        DiagnosticCopyBox(
-                            label = "App Check Debug Token (${diagnostics.tokenSource})",
-                            value = diagnostics.debugToken,
-                            copyTag = "copy_debug_token_button",
-                            onCopy = { copyValue("Debug Token", diagnostics.debugToken) }
-                        )
-                    } else {
-                        Text(
-                            text = "Debug Token unavailable: ${diagnostics.initError ?: "Check google-services.json or set FIREBASE_APPCHECK_DEBUG_TOKEN secret."}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusCoral
-                        )
-                    }
-                }
-                if (!diagnostics.initError.isNullOrBlank() && !diagnostics.debugToken.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Init note: ${diagnostics.initError}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StatusCoral
-                    )
-                }
-                if (!diagnostics.sha1Fingerprint.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    DiagnosticCopyBox(
-                        label = "APK SHA-1 Fingerprint",
-                        value = diagnostics.sha1Fingerprint,
-                        copyTag = "copy_sha1_button",
-                        onCopy = { copyValue("SHA-1", diagnostics.sha1Fingerprint) }
-                    )
-                }
-                if (!diagnostics.sha256Fingerprint.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    DiagnosticCopyBox(
-                        label = "APK SHA-256 Fingerprint",
-                        value = diagnostics.sha256Fingerprint,
-                        copyTag = "copy_sha256_button",
-                        onCopy = { copyValue("SHA-256", diagnostics.sha256Fingerprint) }
-                    )
-                }
-                if (tokenCheckStatus != null) {
-                    val (ok, msg) = tokenCheckStatus!!
-                    Spacer(Modifier.height(6.dp))
-                    SelectionContainer {
-                        Text(
-                            text = if (ok) "✓ $msg" else "✕ $msg",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (ok) StatusEmerald else StatusCoral
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        enabled = !tokenCheckBusy,
-                        onClick = {
-                            tokenCheckBusy = true
-                            tokenCheckStatus = null
-                            verifyAppCheckToken(context) { ok, msg ->
-                                tokenCheckBusy = false
-                                tokenCheckStatus = ok to msg
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("verify_appcheck_token_button")
-                    ) {
-                        Text(if (tokenCheckBusy) "Checking…" else "Verify Token")
-                    }
-                    Button(
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(diagnostics.firebaseConsoleUrl)).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                }
-                                context.startActivity(intent)
-                            }.onFailure {
-                                Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF040812)),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_firebase_console_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open Console")
-                    }
-                }
             }
         }
 
@@ -528,7 +416,7 @@ fun SettingsScreen(
                 Text("SECURITY & AI ENGINE", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "• Powered by Gemini via Firebase AI Logic with App Check.\n" +
+                    text = "• Powered directly by your private Gemini API key (no Firebase, no App Check).\n" +
                         "• No secret recording, no password/OTP harvesting, no auto-payments, no arbitrary shell execution.\n" +
                         "• Photos & PDFs use zero-permission Android Photo Picker and Storage Access Framework.",
                     style = MaterialTheme.typography.bodySmall,

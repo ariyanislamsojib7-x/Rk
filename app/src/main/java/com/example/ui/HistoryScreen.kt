@@ -77,11 +77,17 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("ACTIVITY & MEMORY", style = MaterialTheme.typography.headlineMedium)
+                val memoryKb = remember(messages, memories, notes) {
+                    val chars = messages.sumOf { it.text.length } +
+                        memories.sumOf { it.content.length + it.category.length } +
+                        notes.sumOf { it.title.length + it.body.length }
+                    chars / 1024.0
+                }
+                Text("CONVERSATION & MEMORY", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Stored privately on this device only",
+                    "Saved memory: ${"%.1f".format(memoryKb)} KB of 20 MB",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ElectricCyan
                 )
             }
             if (selectedTab == 0 && messages.isNotEmpty()) {
