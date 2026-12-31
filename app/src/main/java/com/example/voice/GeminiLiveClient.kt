@@ -7,7 +7,6 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.util.Base64
 import android.util.Log
@@ -106,9 +105,6 @@ class GeminiLiveClient {
 
     @Volatile
     private var aec: AcousticEchoCanceler? = null
-
-    @Volatile
-    private var ns: NoiseSuppressor? = null
 
     @Volatile
     private var audioTrack: AudioTrack? = null
@@ -295,9 +291,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 120)
+                                put("prefixPaddingMs", 300)
                             }
-                            put("silenceDurationMs", 280)
+                            put("silenceDurationMs", 450)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -486,27 +482,34 @@ class GeminiLiveClient {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(MIC_CHUNK_BYTES * 2)
 
-            val bufferSize = minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 6)
-            val record = createAudioRecordWithFallback(bufferSize)
-            if (record == null) {
+            val bufferSize = minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 8)
+            var sourceIndex = 0
+            val initialRecord = createAudioRecordWithFallback(bufferSize, sourceIndex)
+            if (initialRecord == null) {
                 listener?.onFallbackNeeded("Microphone initialization failed.")
                 return@launch
             }
+            var record: AudioRecord = initialRecord
 
-            audioRecord = record
-            hasHardwareAec = false
-            runCatching {
-                if (AcousticEchoCanceler.isAvailable()) {
-                    aec = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
-                    hasHardwareAec = aec?.enabled == true
-                }
-                if (NoiseSuppressor.isAvailable()) {
-                    ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+            fun attachAec(target: AudioRecord) {
+                runCatching { aec?.release() }
+                aec = null
+                hasHardwareAec = false
+                runCatching {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = AcousticEchoCanceler.create(target.audioSessionId)?.apply { enabled = true }
+                        hasHardwareAec = aec?.enabled == true
+                    }
                 }
             }
-            Log.i(TAG, "Gemini Live mic started (20ms 16kHz PCM, hardwareAEC=$hasHardwareAec)")
+
+            audioRecord = record
+            attachAec(record)
+            Log.i(TAG, "Gemini Live mic started (20ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
+            var consecutiveZeroReads = 0
+            var recoveryAttempted = false
             try {
                 record.startRecording()
                 while (isActive && !closing.get() && setupComplete.get()) {
@@ -514,20 +517,48 @@ class GeminiLiveClient {
                     if (read <= 0) continue
 
                     var sumSq = 0.0
+                    var peakAbs = 0
                     val sampleCount = read / 2
                     for (i in 0 until sampleCount) {
                         val lo = buffer[i * 2].toInt() and 0xFF
                         val hi = buffer[i * 2 + 1].toInt()
                         val sample = (hi shl 8) or lo
+                        val absVal = if (sample < 0) -sample else sample
+                        if (absVal > peakAbs) peakAbs = absVal
                         sumSq += (sample.toDouble() * sample.toDouble())
                     }
                     val rms = if (sampleCount > 0) sqrt(sumSq / sampleCount) else 0.0
-                    _rmsLevel.value = ((rms - 100.0) / 3200.0).toFloat().coerceIn(0.04f, 1f)
+                    _rmsLevel.value = ((rms - 60.0) / 2800.0).toFloat().coerceIn(0.04f, 1f)
 
-                    // Zero dead-zone after turnComplete + instant barge-in even without hardware AEC
-                    val activePlayback = _isSpeaking.value ||
-                        (!serverTurnComplete.get() && (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 35L)
-                    if (!hasHardwareAec && activePlayback && rms < 1100.0) {
+                    // Recover automatically if an OEM silences/zeros AudioRecord after app switch
+                    if (peakAbs == 0) {
+                        consecutiveZeroReads++
+                        if (consecutiveZeroReads >= 55 && !recoveryAttempted) { // ~1.1s of pure digital zeros
+                            recoveryAttempted = true
+                            consecutiveZeroReads = 0
+                            sourceIndex = (sourceIndex + 1) % 3
+                            Log.w(TAG, "Detected silenced mic stream; switching AudioSource index to $sourceIndex")
+                            val replacement = createAudioRecordWithFallback(bufferSize, sourceIndex)
+                            if (replacement != null) {
+                                val old = record
+                                runCatching {
+                                    old.stop()
+                                    old.release()
+                                }
+                                record = replacement
+                                audioRecord = replacement
+                                attachAec(replacement)
+                                runCatching { replacement.startRecording() }
+                                continue
+                            }
+                        }
+                    } else {
+                        consecutiveZeroReads = 0
+                    }
+
+                    // NEVER drop frames when assistant is not actively speaking!
+                    // Even during active playback without hardware AEC, allow soft/normal speech barge-in (>= 480 RMS).
+                    if (!hasHardwareAec && _isSpeaking.value && rms < 480.0) {
                         continue
                     }
 
@@ -550,13 +581,16 @@ class GeminiLiveClient {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecordWithFallback(bufferSize: Int): AudioRecord? {
+    private fun createAudioRecordWithFallback(bufferSize: Int, startIndex: Int = 0): AudioRecord? {
+        // VOICE_RECOGNITION gives flat, un-gated, high-sensitivity capture for short AND long sentences
+        // without the VOIP noise-gate swallowing opening Bengali syllables.
         val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
         )
-        for (src in sources) {
+        for (offset in sources.indices) {
+            val src = sources[(startIndex + offset) % sources.size]
             val candidate = runCatching {
                 AudioRecord(
                     src,
@@ -674,8 +708,6 @@ class GeminiLiveClient {
     private fun releaseMic() {
         runCatching { aec?.release() }
         aec = null
-        runCatching { ns?.release() }
-        ns = null
         val rec = audioRecord
         audioRecord = null
         if (rec != null) {

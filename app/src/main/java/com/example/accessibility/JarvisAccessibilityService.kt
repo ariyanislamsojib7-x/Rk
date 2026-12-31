@@ -151,36 +151,154 @@ class JarvisAccessibilityService : AccessibilityService() {
         )
     }
 
+    private val labelSynonyms: Map<String, List<String>> = mapOf(
+        "ওয়াইফাই" to listOf("wi-fi", "wifi", "internet", "network & internet", "connections"),
+        "ওয়াইফাই" to listOf("wi-fi", "wifi", "internet", "network & internet", "connections"),
+        "ব্লুটুথ" to listOf("bluetooth", "connected devices", "connections"),
+        "ব্যাটারি" to listOf("battery", "power"),
+        "ডিসপ্লে" to listOf("display", "brightness", "screen"),
+        "সাউন্ড" to listOf("sound", "vibration", "volume", "audio"),
+        "স্টোরেজ" to listOf("storage", "device care"),
+        "সিকিউরিটি" to listOf("security", "privacy", "lock screen"),
+        "লোকেশন" to listOf("location", "gps"),
+        "হটস্পট" to listOf("hotspot", "tethering", "mobile hotspot"),
+        "মোবাইল ডাটা" to listOf("mobile data", "cellular", "data", "sim"),
+        "ফ্লাইট মোড" to listOf("airplane mode", "flight mode", "aeroplane"),
+        "এয়ারপ্লেন" to listOf("airplane mode", "flight mode", "aeroplane"),
+        "অ্যাবাউট" to listOf("about phone", "about device", "device info"),
+        "অ্যাবাউট ফোন" to listOf("about phone", "about device", "device info"),
+        "ডার্ক মোড" to listOf("dark mode", "dark theme"),
+        "অটো রোটেট" to listOf("auto-rotate", "auto rotate", "rotation"),
+        "ফ্ল্যাশলাইট" to listOf("flashlight", "torch"),
+        "টর্চ" to listOf("flashlight", "torch"),
+        "সার্চ" to listOf("search", "find"),
+        "ইন্সটল" to listOf("install", "confirm"),
+        "অনুমতি" to listOf("allow", "grant", "permit"),
+        "ঠিক আছে" to listOf("ok", "done", "confirm"),
+        "ডাউনলোড" to listOf("download", "downloads"),
+        "অ্যাপস" to listOf("apps", "applications", "app management"),
+        "অ্যাপ" to listOf("apps", "applications", "app management"),
+        "হোম" to listOf("home"),
+        "ব্যাক" to listOf("back", "navigate up"),
+        "সেন্ড" to listOf("send", "পাঠান"),
+        "পাঠান" to listOf("send")
+    )
+
+    private fun expandQueryTerms(labelQuery: String): List<String> {
+        val clean = labelQuery.trim().lowercase()
+        val out = linkedSetOf(clean)
+        labelSynonyms[clean]?.let { out.addAll(it) }
+        labelSynonyms.forEach { (key, values) ->
+            if (clean.contains(key)) out.addAll(values)
+        }
+        return out.toList()
+    }
+
+    private fun nodeLabelText(node: AccessibilityNodeInfo): String {
+        val t = node.text?.toString()?.trim().orEmpty()
+        val d = node.contentDescription?.toString()?.trim().orEmpty()
+        val h = node.hintText?.toString()?.trim().orEmpty()
+        return "$t $d $h".trim().lowercase()
+    }
+
+    private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        while (current != null) {
+            if (current.isClickable) {
+                return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            current = current.parent
+        }
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() > 0 && rect.height() > 0) {
+            return tapCoordinate(rect.centerX().toFloat(), rect.centerY().toFloat())
+        }
+        return false
+    }
+
     fun tapElementByLabel(labelQuery: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = labelQuery.trim().lowercase()
-        if (target.isEmpty()) return false
-        if (sensitiveKeywords.any { target.contains(it) }) return false
+        val terms = expandQueryTerms(labelQuery)
+        if (terms.isEmpty() || terms.all { it.isBlank() }) return false
+        if (terms.any { term -> sensitiveKeywords.any { term.contains(it) } }) return false
 
-        fun findAndClick(node: AccessibilityNodeInfo?): Boolean {
-            if (node == null || node.isPassword) return false
-            val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").lowercase()
-            if (label.contains(target)) {
-                var current: AccessibilityNodeInfo? = node
-                while (current != null) {
-                    if (current.isClickable) {
-                        return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    }
-                    current = current.parent
-                }
-                val rect = android.graphics.Rect()
-                node.getBoundsInScreen(rect)
-                if (rect.width() > 0 && rect.height() > 0) {
-                    return tapCoordinate(rect.centerX().toFloat(), rect.centerY().toFloat())
+        var fallbackMatch: AccessibilityNodeInfo? = null
+
+        fun findExactFirst(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null || node.isPassword) return null
+            val rawText = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val rawDesc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            if (terms.any { t -> rawText == t || rawDesc == t }) {
+                return node
+            }
+            if (fallbackMatch == null) {
+                val combined = nodeLabelText(node)
+                if (combined.isNotEmpty() && terms.any { t -> combined.contains(t) }) {
+                    fallbackMatch = node
                 }
             }
             for (i in 0 until node.childCount) {
-                if (findAndClick(node.getChild(i))) return true
+                findExactFirst(node.getChild(i))?.let { return it }
+            }
+            return null
+        }
+
+        val targetNode = findExactFirst(root) ?: fallbackMatch ?: return false
+        return clickNodeOrParent(targetNode)
+    }
+
+    fun toggleSwitchByLabel(labelQuery: String, desiredOn: Boolean?): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val terms = expandQueryTerms(labelQuery)
+        if (terms.isEmpty() || terms.any { term -> sensitiveKeywords.any { term.contains(it) } }) return false
+
+        fun findToggleInBranch(branch: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (branch == null) return null
+            if (branch.isCheckable) return branch
+            for (i in 0 until branch.childCount) {
+                findToggleInBranch(branch.getChild(i))?.let { return it }
+            }
+            return null
+        }
+
+        fun findRowAndToggle(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null || node.isPassword) return false
+            val combined = nodeLabelText(node)
+            if (combined.isNotEmpty() && terms.any { t -> combined.contains(t) }) {
+                // Check sibling/parent container for a Switch or CheckBox
+                val toggle = findToggleInBranch(node)
+                    ?: findToggleInBranch(node.parent)
+                    ?: findToggleInBranch(node.parent?.parent)
+                if (toggle != null) {
+                    if (desiredOn != null && toggle.isChecked == desiredOn) {
+                        return true // Already in requested state
+                    }
+                    return clickNodeOrParent(toggle)
+                }
+                // Fallback for Quick Settings tiles which use selected/contentDescription instead of isCheckable
+                val descLower = (node.contentDescription?.toString() ?: node.text?.toString() ?: "").lowercase()
+                if (desiredOn != null) {
+                    val looksOn = node.isSelected || descLower.contains(" on") || descLower.endsWith("on")
+                    val looksOff = descLower.contains(" off") || descLower.endsWith("off")
+                    if ((desiredOn && looksOn && !looksOff) || (!desiredOn && looksOff)) {
+                        return true
+                    }
+                }
+                return clickNodeOrParent(node)
+            }
+            for (i in 0 until node.childCount) {
+                if (findRowAndToggle(node.getChild(i))) return true
             }
             return false
         }
 
-        return findAndClick(root)
+        return findRowAndToggle(root)
+    }
+
+    fun readConciseScreenText(maxItems: Int = 35): String {
+        val snap = captureScreenSnapshot() ?: return "Screen text unavailable."
+        return snap.toPromptSummary().lines().take(maxItems).joinToString("\n")
     }
 
     fun enterTextInFocusedOrMatchedField(targetLabel: String, textToType: String): Boolean {

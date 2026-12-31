@@ -305,19 +305,21 @@ fun CompanionHomeScreen(
                     }
                 }
 
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    text = if (handsFreeActive) s.homeSubtitleHandsFree else s.homeSubtitleIdle,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = if (handsFreeActive) FontFamily.Default else GreatVibesFamily,
-                        fontSize = if (handsFreeActive) 13.sp else 24.sp,
-                        fontWeight = if (handsFreeActive) FontWeight.SemiBold else FontWeight.Normal,
-                        shadow = crispShadow
-                    ),
-                    color = if (handsFreeActive) StatusEmerald else Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!handsFreeActive) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = s.homeSubtitleIdle,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = GreatVibesFamily,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Normal,
+                            shadow = crispShadow
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             // Middle Slot: Sharp animated 8-pose character (head directly below subtitle, white sneakers cleanly above mic!)
@@ -369,7 +371,7 @@ fun CompanionHomeScreen(
                         )
                 )
 
-                // Optional live speech subtitle + slim translucent Weather/World-Clock pill floating just above the sneakers
+                // Slim translucent Weather/World-Clock pill floating just above the sneakers
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -378,23 +380,6 @@ fun CompanionHomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (partialTranscript.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFF080E22).copy(alpha = 0.78f),
-                            border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = partialTranscript,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-
                     // Translucent Weather & EXACT Country Local Time Bar (positioned cleanly above white shoes!)
                     Surface(
                         modifier = Modifier

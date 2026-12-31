@@ -308,7 +308,7 @@ class ToolRegistry(
         register(
             JarvisTool(
                 name = "open_settings",
-                description = "Open an official Android settings screen: wifi, bluetooth, display, sound, accessibility, notification, storage, battery, permissions, airplane, location.",
+                description = "Open any official Android settings screen: main, wifi, bluetooth, display, sound, accessibility, notification, storage, battery, battery_saver, apps, permissions, security, privacy, about, language, date, network, airplane, location, hotspot, data, vpn, nfc, sim, cast, keyboard, default_apps, home_app, accounts, developer, unknown_apps, downloads, overlay, usage, battery_optimization.",
                 category = ToolCategory.SETTINGS,
                 parameters = listOf(ToolParameter("section", "Settings section name", true)),
                 execute = { params -> deviceController.openSettingsScreen(params["section"].orEmpty()) }
@@ -634,6 +634,75 @@ class ToolRegistry(
                 category = ToolCategory.SETTINGS,
                 parameters = listOf(ToolParameter("preset", "night, meeting, or outdoor", true)),
                 execute = { params -> deviceController.runSmartRoutine(params["preset"].orEmpty()) }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "screen_toggle_switch",
+                description = "Toggle any visible Android Settings or app switch ON/OFF by its English or Bengali label via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                parameters = listOf(
+                    ToolParameter("label", "Visible setting/switch label", true),
+                    ToolParameter("enabled", "true for ON, false for OFF, empty to toggle", false)
+                ),
+                execute = { params ->
+                    val raw = params["enabled"].orEmpty().lowercase().trim()
+                    val desired = when (raw) {
+                        "true", "on", "1", "yes" -> true
+                        "false", "off", "0", "no" -> false
+                        else -> null
+                    }
+                    accessibilityController.toggleSwitch(params["label"].orEmpty(), desired)
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "quick_settings_toggle",
+                description = "Pull down Quick Settings and tap a tile (Wi-Fi, Bluetooth, Mobile data, Hotspot, Airplane mode, Dark mode, Location, Auto-rotate, Flashlight) via AccessibilityService.",
+                category = ToolCategory.ACCESSIBILITY,
+                parameters = listOf(
+                    ToolParameter("tile", "Quick Settings tile name", true),
+                    ToolParameter("enabled", "true for ON, false for OFF, empty to toggle", false)
+                ),
+                execute = { params ->
+                    val raw = params["enabled"].orEmpty().lowercase().trim()
+                    val desired = when (raw) {
+                        "true", "on", "1", "yes" -> true
+                        "false", "off", "0", "no" -> false
+                        else -> null
+                    }
+                    accessibilityController.quickSettingsToggle(params["tile"].orEmpty(), desired)
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "read_screen_text",
+                description = "Read concise visible text and buttons currently on the user's screen via AccessibilityService.",
+                category = ToolCategory.SCREEN,
+                execute = { accessibilityController.readScreenText() }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "set_auto_rotate",
+                description = "Enable or lock Android screen auto-rotation.",
+                category = ToolCategory.SETTINGS,
+                parameters = listOf(ToolParameter("enabled", "true or false", true)),
+                execute = { params ->
+                    val on = params["enabled"].orEmpty().lowercase() in listOf("true", "on", "1", "yes")
+                    deviceController.setAutoRotate(on)
+                }
+            )
+        )
+        register(
+            JarvisTool(
+                name = "search_play_store",
+                description = "Open Google Play Store search for an app name.",
+                category = ToolCategory.APPS,
+                parameters = listOf(ToolParameter("query", "App name to search", true)),
+                execute = { params -> deviceController.openPlayStoreSearch(params["query"].orEmpty()) }
             )
         )
     }

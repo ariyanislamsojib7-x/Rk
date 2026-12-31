@@ -306,6 +306,25 @@ class AndroidDeviceController(
                 ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
                 return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for TASFIA AI.")
             }
+            "about", "about_phone", "device_info", "phone_info" -> Settings.ACTION_DEVICE_INFO_SETTINGS
+            "privacy" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.ACTION_PRIVACY_SETTINGS else Settings.ACTION_SECURITY_SETTINGS
+            "vpn" -> Settings.ACTION_VPN_SETTINGS
+            "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "cast" -> Settings.ACTION_CAST_SETTINGS
+            "sim", "network_operator", "carrier" -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+            "keyboard", "input" -> Settings.ACTION_INPUT_METHOD_SETTINGS
+            "default_apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+            "home_app", "launcher" -> Settings.ACTION_HOME_SETTINGS
+            "accounts", "sync" -> Settings.ACTION_SYNC_SETTINGS
+            "battery_optimization", "ignore_battery" -> Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+            "overlay", "draw_over" -> {
+                val ovIntent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                return startIntent(ovIntent, "open_settings", "Opened Display Over Other Apps settings.")
+            }
+            "usage", "usage_access" -> Settings.ACTION_USAGE_ACCESS_SETTINGS
             "downloads", "files", "download" -> return openDownloads()
             "main", "all", "settings", "general", "" -> Settings.ACTION_SETTINGS
             else -> Settings.ACTION_SETTINGS
@@ -590,6 +609,44 @@ class AndroidDeviceController(
         } catch (e: Exception) {
             ToolExecutionResult("set_ringer_mode", ExecutionStatus.FAILED, "Ringer mode failed: ${e.localizedMessage}")
         }
+    }
+
+    fun setAutoRotate(enabled: Boolean): ToolExecutionResult {
+        if (!Settings.System.canWrite(context)) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                )
+            }
+            return ToolExecutionResult(
+                toolName = "set_auto_rotate",
+                status = ExecutionStatus.NEEDS_PERMISSION,
+                message = "Allow \"Modify System Settings\" to toggle screen auto-rotate."
+            )
+        }
+        return runCatching {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.ACCELEROMETER_ROTATION,
+                if (enabled) 1 else 0
+            )
+            ToolExecutionResult("set_auto_rotate", ExecutionStatus.SUCCESS, if (enabled) "Auto-rotate enabled." else "Auto-rotate locked.")
+        }.getOrElse { err ->
+            ToolExecutionResult("set_auto_rotate", ExecutionStatus.FAILED, "Could not update auto-rotate: ${err.localizedMessage}")
+        }
+    }
+
+    fun openPlayStoreSearch(query: String): ToolExecutionResult {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$q")).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        val launched = runCatching { context.startActivity(marketIntent) }.isSuccess
+        if (launched) {
+            return ToolExecutionResult("search_play_store", ExecutionStatus.OPENED, "Opened Play Store search for \"$query\".")
+        }
+        return openWebsite("https://play.google.com/store/search?q=$q")
     }
 
     private fun startIntent(intent: Intent, toolName: String, successMsg: String): ToolExecutionResult {

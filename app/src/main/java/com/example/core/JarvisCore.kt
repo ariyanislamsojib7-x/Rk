@@ -957,7 +957,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
         if (appInForeground || ForegroundAssistantService.isServiceRunning.value) {
             ForegroundAssistantService.setPaused(true)
-            listenNextTurn()
+            viewModelScope.launch {
+                // Ensure Android 14/15 finishes promoting startForeground(MICROPHONE) BEFORE AudioRecord opens
+                // so the microphone stream is never silenced when leaving the app or switching screens!
+                var waitedMs = 0L
+                while (!ForegroundAssistantService.isServiceRunning.value && waitedMs < 450L) {
+                    delay(25L)
+                    waitedMs += 25L
+                }
+                if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
+                    listenNextTurn()
+                }
+            }
         }
     }
 
@@ -1051,7 +1062,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             append("Speak ONLY in a graceful, sweet, natural human female voice. ")
             append("$langInstruction ")
             append("Listen completely to everything the user says, then respond IMMEDIATELY in 1 short crisp natural sentence. ")
-            append("You have FULL A-to-Z phone control using your declared tools! Whenever the user asks to open Settings (any section), open any app, turn on/off flashlight, control volume/brightness/ringer, scroll/swipe/tap/type on screen, press enter/send, take screenshot, lock screen, open Downloads/browser download history, install an APK from storage or Downloads, call someone, prepare WhatsApp/SMS/email, search YouTube/Google, set alarms/timers, check battery, or run routines — ALWAYS call the matching tool immediately and confirm naturally by voice. ")
+            append("You have FULL A-to-Z human-like phone control using your declared tools! Whenever the user asks to open Settings (any section like about, privacy, vpn, wifi, bluetooth, apps, developer, unknown_apps), toggle Wi-Fi/Bluetooth/Hotspot/Mobile Data/Airplane Mode/Dark Mode/Location (via quick_settings_toggle), flip any visible toggle switch (screen_toggle_switch), read the current screen (read_screen_text), open any app, search Play Store, control flashlight/volume/brightness/ringer/auto-rotate, scroll/swipe/tap/type on screen, press enter/send, take screenshot, lock screen, open Downloads/browser download history, install an APK, call someone, prepare WhatsApp/SMS/email, search YouTube/Google, set alarms/timers, check battery, or run routines — ALWAYS call the matching tool immediately and confirm naturally by voice. ")
             append("For installing any APK downloaded from a browser or storage: call open_downloads or install_apk immediately and tell the user to tap Confirm Install. ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
@@ -1236,6 +1247,30 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         if (call.name == "screen_tap") {
             val label = call.args["label"].orEmpty()
             val result = accessibilityController.tapControlWithScroll(label)
+            _activeStatusLine.value = result.message
+            return result
+        }
+        if (call.name == "screen_toggle_switch") {
+            val label = call.args["label"].orEmpty()
+            val raw = call.args["enabled"].orEmpty().lowercase().trim()
+            val desired = when (raw) {
+                "true", "on", "1", "yes" -> true
+                "false", "off", "0", "no" -> false
+                else -> null
+            }
+            val result = accessibilityController.toggleSwitch(label, desired)
+            _activeStatusLine.value = result.message
+            return result
+        }
+        if (call.name == "quick_settings_toggle") {
+            val tile = call.args["tile"].orEmpty()
+            val raw = call.args["enabled"].orEmpty().lowercase().trim()
+            val desired = when (raw) {
+                "true", "on", "1", "yes" -> true
+                "false", "off", "0", "no" -> false
+                else -> null
+            }
+            val result = accessibilityController.quickSettingsToggle(tile, desired)
             _activeStatusLine.value = result.message
             return result
         }
@@ -2456,8 +2491,54 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             .trim()
         val isBn = containsBengali(rawText)
 
+        // 0. Quick Settings real human-like tile toggling (Wi-Fi, Bluetooth, Hotspot, Mobile Data, Airplane, Dark Mode, Location)
+        val wantsOn = q.contains(" on") || q.endsWith("অন") || q.contains("অন করো") || q.contains("চালু করো") || q.contains("turn on") || q.contains("enable ")
+        val wantsOff = q.contains(" off") || q.endsWith("অফ") || q.contains("অফ করো") || q.contains("বন্ধ করো") || q.contains("turn off") || q.contains("disable ")
+        if ((wantsOn || wantsOff) && accessibilityConnected.value) {
+            val desiredOn = wantsOn && !wantsOff
+            val quickTile: Pair<String, String>? = when {
+                q.contains("wifi") || q.contains("wi-fi") || q.contains("ওয়াইফাই") || q.contains("ওয়াইফাই") ->
+                    "Wi-Fi" to (if (isBn) (if (desiredOn) "ওয়াইফাই অন করে দিয়েছি।" else "ওয়াইফাই অফ করে দিয়েছি।") else (if (desiredOn) "Turned Wi-Fi ON." else "Turned Wi-Fi OFF."))
+                q.contains("bluetooth") || q.contains("ব্লুটুথ") ->
+                    "Bluetooth" to (if (isBn) (if (desiredOn) "ব্লুটুথ অন করে দিয়েছি।" else "ব্লুটুথ অফ করে দিয়েছি।") else (if (desiredOn) "Turned Bluetooth ON." else "Turned Bluetooth OFF."))
+                q.contains("hotspot") || q.contains("হটস্পট") ->
+                    "Hotspot" to (if (isBn) (if (desiredOn) "হটস্পট অন করে দিয়েছি।" else "হটস্পট অফ করে দিয়েছি।") else (if (desiredOn) "Turned Hotspot ON." else "Turned Hotspot OFF."))
+                q.contains("mobile data") || q.contains("মোবাইল ডাটা") || q.contains("ডাটা") ->
+                    "Mobile data" to (if (isBn) (if (desiredOn) "মোবাইল ডাটা অন করে দিয়েছি।" else "মোবাইল ডাটা অফ করে দিয়েছি।") else (if (desiredOn) "Turned Mobile Data ON." else "Turned Mobile Data OFF."))
+                q.contains("airplane") || q.contains("flight mode") || q.contains("এয়ারপ্লেন") || q.contains("ফ্লাইট মোড") ->
+                    "Airplane mode" to (if (isBn) (if (desiredOn) "ফ্লাইট মোড অন করেছি।" else "ফ্লাইট মোড অফ করেছি।") else (if (desiredOn) "Turned Airplane mode ON." else "Turned Airplane mode OFF."))
+                q.contains("dark mode") || q.contains("ডার্ক মোড") ->
+                    "Dark mode" to (if (isBn) (if (desiredOn) "ডার্ক মোড অন করেছি।" else "ডার্ক মোড অফ করেছি।") else (if (desiredOn) "Turned Dark mode ON." else "Turned Dark mode OFF."))
+                q.contains("location") || q.contains("লোকেশন") || q.contains("gps") ->
+                    "Location" to (if (isBn) (if (desiredOn) "লোকেশন অন করেছি।" else "লোকেশন অফ করেছি।") else (if (desiredOn) "Turned Location ON." else "Turned Location OFF."))
+                else -> null
+            }
+            if (quickTile != null) {
+                val res = accessibilityController.quickSettingsToggle(quickTile.first, desiredOn)
+                return res to (if (res.status == ExecutionStatus.SUCCESS) quickTile.second else res.message)
+            }
+        }
+        if (q.contains("auto rotate") || q.contains("অটো রোটেট")) {
+            if (wantsOn || wantsOff) {
+                val desiredOn = wantsOn && !wantsOff
+                return deviceController.setAutoRotate(desiredOn) to (if (isBn) (if (desiredOn) "অটো রোটেট অন করেছি।" else "অটো রোটেট বন্ধ করেছি।") else (if (desiredOn) "Auto-rotate ON." else "Auto-rotate locked."))
+            }
+        }
+
         // 1. Specific Settings sub-sections FIRST (before general "settings")
         val settingSection: Pair<String, String>? = when {
+            q.contains("about phone") || q.contains("about device") || q.contains("অ্যাবাউট ফোন") || q.contains("ডিভাইস ইনফো") ->
+                "about" to (if (isBn) "অ্যাবাউট ফোন খুলছি।" else "Opening About phone.")
+            q.contains("privacy") || q.contains("প্রাইভেসি") ->
+                "privacy" to (if (isBn) "প্রাইভেসি সেটিংস খুলছি।" else "Opening Privacy settings.")
+            q.contains("vpn") || q.contains("ভিপিএন") ->
+                "vpn" to (if (isBn) "ভিপিএন সেটিংস খুলছি।" else "Opening VPN settings.")
+            q.contains("nfc") ->
+                "nfc" to (if (isBn) "এনএফসি সেটিংস খুলছি।" else "Opening NFC settings.")
+            q.contains("keyboard") || q.contains("কিবোর্ড") ->
+                "keyboard" to (if (isBn) "কিবোর্ড সেটিংস খুলছি।" else "Opening Keyboard settings.")
+            q.contains("default app") || q.contains("ডিফল্ট অ্যাপ") ->
+                "default_apps" to (if (isBn) "ডিফল্ট অ্যাপস সেটিংস খুলছি।" else "Opening Default apps.")
             q.contains("wifi") || q.contains("wi-fi") || q.contains("ওয়াইফাই") || q.contains("ওয়াইফাই") ->
                 "wifi" to (if (isBn) "ওয়াইফাই সেটিংস খুলছি।" else "Opening Wi-Fi settings.")
             q.contains("bluetooth") || q.contains("ব্লুটুথ") ->
@@ -2501,7 +2582,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         if (settingSection != null && (
                 q.contains("open") || q.contains("ওপেন") || q.contains("খোল") || q.contains("খুল") ||
                 q.contains("যাও") || q.contains("ঢোক") || q.contains("দেখাও") || q.contains("চালু") ||
-                q.split(" ").size <= 3
+                wantsOn || wantsOff || q.split(" ").size <= 3
             )
         ) {
             return deviceController.openSettingsScreen(settingSection.first) to settingSection.second

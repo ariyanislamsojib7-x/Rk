@@ -174,6 +174,57 @@ class AccessibilityController(private val context: Context) {
         }
     }
 
+    suspend fun toggleSwitch(label: String, desiredOn: Boolean? = null): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_toggle_switch")
+        if (service.toggleSwitchByLabel(label, desiredOn)) {
+            val state = when (desiredOn) {
+                true -> "ON"
+                false -> "OFF"
+                null -> "toggled"
+            }
+            return ToolExecutionResult("screen_toggle_switch", ExecutionStatus.SUCCESS, "Set \"$label\" $state.")
+        }
+        repeat(2) {
+            if (!service.performScroll("down")) return@repeat
+            kotlinx.coroutines.delay(240L)
+            if (service.toggleSwitchByLabel(label, desiredOn)) {
+                return ToolExecutionResult("screen_toggle_switch", ExecutionStatus.SUCCESS, "Scrolled and toggled \"$label\".")
+            }
+        }
+        return ToolExecutionResult("screen_toggle_switch", ExecutionStatus.FAILED, "Could not find a toggle switch for \"$label\".")
+    }
+
+    suspend fun quickSettingsToggle(tileLabel: String, desiredOn: Boolean? = null): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("quick_settings_toggle")
+        service.performSystemAction("quick_settings")
+        kotlinx.coroutines.delay(380L)
+        var ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
+        if (!ok) {
+            // Try tapping tile directly or swiping to page 2 of Quick Settings
+            service.performSwipe("left")
+            kotlinx.coroutines.delay(300L)
+            ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
+        }
+        kotlinx.coroutines.delay(220L)
+        service.performSystemAction("back")
+        return if (ok) {
+            val state = when (desiredOn) {
+                true -> "ON"
+                false -> "OFF"
+                null -> "toggled"
+            }
+            ToolExecutionResult("quick_settings_toggle", ExecutionStatus.SUCCESS, "Quick Settings \"$tileLabel\" turned $state.")
+        } else {
+            ToolExecutionResult("quick_settings_toggle", ExecutionStatus.FAILED, "Could not find Quick Settings tile \"$tileLabel\".")
+        }
+    }
+
+    fun readScreenText(): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("read_screen_text")
+        val text = service.readConciseScreenText()
+        return ToolExecutionResult("read_screen_text", ExecutionStatus.SUCCESS, text)
+    }
+
     private fun notEnabledResult(toolName: String): ToolExecutionResult = ToolExecutionResult(
         toolName = toolName,
         status = ExecutionStatus.NEEDS_PERMISSION,
