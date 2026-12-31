@@ -8,9 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -27,6 +29,7 @@ class ForegroundAssistantService : Service() {
 
     private var wakeWordEngine: WakeWordEngine? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -54,17 +57,25 @@ class ForegroundAssistantService : Service() {
             else -> wakeWord
         }
         val notification = buildNotification(assistantName, subtitle)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val startedFg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure { err ->
+            Log.w("ForegroundAssistantSvc", "startForeground failed: ${err.message}")
+        }.isSuccess
+        if (!startedFg) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        acquireWakeLock()
+        acquireLocks()
         activeInstance = this
         _isServiceRunning.value = true
 
@@ -93,7 +104,7 @@ class ForegroundAssistantService : Service() {
         return START_STICKY
     }
 
-    private fun acquireWakeLock() {
+    private fun acquireLocks() {
         runCatching {
             if (wakeLock?.isHeld != true) {
                 val pm = getSystemService(PowerManager::class.java)
@@ -103,20 +114,41 @@ class ForegroundAssistantService : Service() {
                 }
             }
         }
+        runCatching {
+            if (wifiLock?.isHeld != true) {
+                val wm = applicationContext.getSystemService(WifiManager::class.java)
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "tasfia:live_voice_wifilock")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        }
     }
 
-    private fun releaseWakeLock() {
+    private fun releaseLocks() {
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
         }
         wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        }
+        wifiLock = null
     }
 
     override fun onDestroy() {
         wakeWordEngine?.stop()
-        releaseWakeLock()
+        releaseLocks()
         if (activeInstance === this) activeInstance = null
         _isServiceRunning.value = false
         super.onDestroy()
@@ -126,7 +158,7 @@ class ForegroundAssistantService : Service() {
 
     private fun stopSelfCleanly() {
         wakeWordEngine?.stop()
-        releaseWakeLock()
+        releaseLocks()
         if (activeInstance === this) activeInstance = null
         _isServiceRunning.value = false
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -231,7 +263,11 @@ class ForegroundAssistantService : Service() {
                 putExtra(EXTRA_START_PAUSED, startPaused)
                 putExtra(EXTRA_KEEP_ALIVE_ONLY, keepAliveOnly)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                Log.w("ForegroundAssistantSvc", "Could not start foreground service: ${err.message}")
+            }
         }
 
         fun stop(context: Context) {

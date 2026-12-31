@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.NoiseSuppressor
+import android.os.Process
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,7 +24,7 @@ import kotlin.math.sqrt
 
 private const val TAG = "DirectAudioRecorder"
 private const val REC_SAMPLE_RATE = 16000
-private const val FRAME_BYTES = 1280 // 40ms of 16kHz 16-bit mono PCM
+private const val FRAME_BYTES = 640 // 20ms ultra-fast frame of 16kHz 16-bit mono PCM
 
 /**
  * Adaptive-VAD raw PCM -> WAV recorder used as the rock-solid fallback whenever
@@ -48,15 +49,16 @@ class DirectAudioRecorder {
 
     @SuppressLint("MissingPermission")
     fun startRecording(
-        silenceTimeoutMs: Long = 950L,
+        silenceTimeoutMs: Long = 580L,
         maxDurationMs: Long = 45_000L,
-        noSpeechTimeoutMs: Long = 10_000L,
+        noSpeechTimeoutMs: Long = 12_000L,
         onWavReady: (ByteArray) -> Unit,
         onNoSpeech: () -> Unit,
         onError: (String) -> Unit
     ) {
         stop()
         job = scope.launch {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val minBuf = AudioRecord.getMinBufferSize(
                 REC_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -93,7 +95,7 @@ class DirectAudioRecorder {
 
             val pcmStream = ByteArrayOutputStream(REC_SAMPLE_RATE * 2 * 4)
             val frame = ByteArray(FRAME_BYTES)
-            val preRollFrames = ArrayDeque<ByteArray>(8) // Keep 400ms BEFORE speech starts so first syllable is never lost!
+            val preRollFrames = ArrayDeque<ByteArray>(16) // Keep 320ms BEFORE speech starts so first syllable is never lost!
 
             var startMs = System.currentTimeMillis()
             var noiseFloor = 220.0
@@ -131,11 +133,11 @@ class DirectAudioRecorder {
 
                     if (!speechStarted) {
                         preRollFrames.addLast(frame.copyOf(read))
-                        if (preRollFrames.size > 8) preRollFrames.removeFirst()
+                        if (preRollFrames.size > 16) preRollFrames.removeFirst()
 
                         if (isVoice) {
                             consecutiveVoiceFrames++
-                            if (consecutiveVoiceFrames >= 2) {
+                            if (consecutiveVoiceFrames >= 1) {
                                 speechStarted = true
                                 lastVoiceMs = now
                                 // Flush pre-roll frames so the opening syllable is 100% preserved!

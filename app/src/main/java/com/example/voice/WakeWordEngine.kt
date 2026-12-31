@@ -62,7 +62,7 @@ class WakeWordEngine(private val context: Context) {
         if (paused) {
             mainHandler.post { destroyRecognizer() }
         } else if (active) {
-            mainHandler.postDelayed({ listenCycle() }, 350L)
+            mainHandler.postDelayed({ listenCycle() }, 60L)
         }
     }
 
@@ -101,10 +101,10 @@ class WakeWordEngine(private val context: Context) {
                 if (active && !paused) {
                     val delayMs = when (error) {
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                        SpeechRecognizer.ERROR_CLIENT -> 1400L
+                        SpeechRecognizer.ERROR_CLIENT -> 600L
                         SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 1800L
-                        else -> 700L
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 900L
+                        else -> 120L
                     }
                     mainHandler.postDelayed({ listenCycle() }, delayMs)
                 }
@@ -121,15 +121,15 @@ class WakeWordEngine(private val context: Context) {
                 if (!matched.isNullOrBlank()) {
                     onWakeDetected?.invoke(matched)
                     if (active && !paused) {
-                        mainHandler.postDelayed({ listenCycle() }, if (alwaysListen) 2200L else 1800L)
+                        mainHandler.postDelayed({ listenCycle() }, 450L)
                     }
                 } else if (active && !paused) {
-                    mainHandler.postDelayed({ listenCycle() }, 400L)
+                    mainHandler.postDelayed({ listenCycle() }, 100L)
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                // Wait for onResults so full commands like "Hey Jarvis, open YouTube" are not truncated.
+                // Full utterance accuracy is handled in onResults with fast 500ms silence completion.
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -141,8 +141,8 @@ class WakeWordEngine(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 380L)
         }
         runCatching { sr.startListening(intent) }
     }
@@ -155,6 +155,14 @@ class WakeWordEngine(private val context: Context) {
             add("hey $assistantAlias")
             add("hi $assistantAlias")
             add("ok $assistantAlias")
+            add("hey tasfia")
+            add("hi tasfia")
+            add("ok tasfia")
+            add("tasfia")
+            add("তাসফিয়া")
+            add("তাসফিয়া")
+            add("হেই তাসফিয়া")
+            add("হেই তাসফিয়া")
             if (wakePhrase.contains("taspiya") || assistantAlias.contains("taspiya")) {
                 add("hey taspiya")
                 add("hi taspiya")

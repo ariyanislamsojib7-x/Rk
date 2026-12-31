@@ -8,6 +8,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Process
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.CancellationException
@@ -40,12 +41,13 @@ import kotlin.math.sqrt
 private const val TAG = "GeminiLiveClient"
 private const val INPUT_SAMPLE_RATE = 16000
 private const val OUTPUT_SAMPLE_RATE = 24000
-private const val MIC_CHUNK_BYTES = 1280 // 40ms ultra-low-latency 16kHz 16-bit mono PCM
+private const val MIC_CHUNK_BYTES = 640 // 20ms ultra-low-latency 16kHz 16-bit mono PCM
 
 /**
  * Full-duplex Google Gemini Live API client (BidiGenerateContent over WebSocket).
- * - Streams 40ms raw 16kHz PCM mic frames live to Gemini (instant real-time hearing).
- * - Responds immediately (~420ms silence VAD) in Google's real human female voice (Aoede).
+ * - Streams 20ms raw 16kHz PCM mic frames live to Gemini (sub-frame real-time hearing).
+ * - Responds immediately (~280ms silence VAD) in Google's real human female voice (Aoede).
+ * - Uses urgent OS audio priority so listening stays instant in foreground AND background.
  * - Supports full bidirectional Function Calling (tools / toolCall / toolResponse)
  *   for complete A-to-Z Android phone control while speaking.
  * - Supports live input/output transcriptions and natural barge-in interruption.
@@ -76,9 +78,10 @@ class GeminiLiveClient {
     }
 
     private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // Required for persistent WebSockets
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -292,9 +295,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 220)
+                                put("prefixPaddingMs", 120)
                             }
-                            put("silenceDurationMs", 420)
+                            put("silenceDurationMs", 280)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -476,32 +479,22 @@ class GeminiLiveClient {
         startPlaybackThread()
         micJob?.cancel()
         micJob = scope.launch {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val minBuf = AudioRecord.getMinBufferSize(
                 INPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(MIC_CHUNK_BYTES * 2)
 
-            val record = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    INPUT_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 4)
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "AudioRecord creation failed: ${e.message}")
-                listener?.onFallbackNeeded("Microphone stream failed.")
-                return@launch
-            }
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { record.release() }
+            val bufferSize = minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 6)
+            val record = createAudioRecordWithFallback(bufferSize)
+            if (record == null) {
                 listener?.onFallbackNeeded("Microphone initialization failed.")
                 return@launch
             }
 
             audioRecord = record
+            hasHardwareAec = false
             runCatching {
                 if (AcousticEchoCanceler.isAvailable()) {
                     aec = AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
@@ -511,7 +504,7 @@ class GeminiLiveClient {
                     ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
                 }
             }
-            Log.i(TAG, "Gemini Live mic started (40ms 16kHz PCM, hardwareAEC=$hasHardwareAec)")
+            Log.i(TAG, "Gemini Live mic started (20ms 16kHz PCM, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
             try {
@@ -529,10 +522,12 @@ class GeminiLiveClient {
                         sumSq += (sample.toDouble() * sample.toDouble())
                     }
                     val rms = if (sampleCount > 0) sqrt(sumSq / sampleCount) else 0.0
-                    _rmsLevel.value = ((rms - 120.0) / 3400.0).toFloat().coerceIn(0.04f, 1f)
+                    _rmsLevel.value = ((rms - 100.0) / 3200.0).toFloat().coerceIn(0.04f, 1f)
 
-                    val recentlySpeaking = _isSpeaking.value || (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 55L
-                    if (!hasHardwareAec && recentlySpeaking) {
+                    // Zero dead-zone after turnComplete + instant barge-in even without hardware AEC
+                    val activePlayback = _isSpeaking.value ||
+                        (!serverTurnComplete.get() && (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 35L)
+                    if (!hasHardwareAec && activePlayback && rms < 1100.0) {
                         continue
                     }
 
@@ -554,14 +549,40 @@ class GeminiLiveClient {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun createAudioRecordWithFallback(bufferSize: Int): AudioRecord? {
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (src in sources) {
+            val candidate = runCatching {
+                AudioRecord(
+                    src,
+                    INPUT_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull()
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                return candidate
+            }
+            runCatching { candidate?.release() }
+        }
+        return null
+    }
+
     private fun startPlaybackThread() {
         playerJob?.cancel()
         playerJob = scope.launch {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val minBuf = AudioTrack.getMinBufferSize(
                 OUTPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(3840)
+            ).coerceAtLeast(2400)
 
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -587,13 +608,13 @@ class GeminiLiveClient {
             try {
                 track.play()
                 while (isActive && !closing.get()) {
-                    val pcm = pcmOutQueue.poll(35, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(20, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
                         track.write(pcm, 0, pcm.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 45L) || elapsed > 120L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 25L) || elapsed > 90L
                         if (readyToReopen) {
                             _isSpeaking.value = false
                             listener?.onAssistantSpeakingChanged(false)

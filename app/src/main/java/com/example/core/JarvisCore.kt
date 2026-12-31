@@ -803,10 +803,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val keepLiveRunning = hasVerifiedGeminiKey() && _handsFreeActive.value &&
             (geminiLiveClient.isActive.value || !liveSessionFallbackActive)
         if (keepLiveRunning) {
-            // Keep Gemini Live WebSocket + microphone actively running in the background!
-            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
-                permissionManager.hasNotifications()
-            if (canNotify) {
+            // Keep Gemini Live WebSocket + microphone actively running in the background (even if POST_NOTIFICATIONS is off)!
+            if (!ForegroundAssistantService.isServiceRunning.value) {
                 ForegroundAssistantService.start(
                     context = appContext,
                     assistantName = s.assistantName,
@@ -941,24 +939,23 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.NEPALI -> "ne-NP"
             LanguageMode.AUTO -> "bn-BD"
         }
-        val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
-            permissionManager.hasNotifications()
-        if (canNotify) {
-            ForegroundAssistantService.start(
-                context = appContext,
-                assistantName = s.assistantName,
-                wakeWord = s.wakeWord,
-                localeTag = localeTag,
-                handsFreeMode = true,
-                startPaused = true,
-                keepAliveOnly = true
-            )
-            viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
-        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        // Start microphone foreground service IMMEDIATELY from the foreground so Android 14+
+        // keeps Gemini Live streaming in background even when switching apps or turning off notifications.
+        ForegroundAssistantService.start(
+            context = appContext,
+            assistantName = s.assistantName,
+            wakeWord = s.wakeWord,
+            localeTag = localeTag,
+            handsFreeMode = true,
+            startPaused = true,
+            keepAliveOnly = true
+        )
+        viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
         }
 
-        if (appInForeground) {
+        if (appInForeground || ForegroundAssistantService.isServiceRunning.value) {
             ForegroundAssistantService.setPaused(true)
             listenNextTurn()
         }
@@ -1037,6 +1034,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startGeminiLiveSession() {
+        liveToolExecutedForTurn = false
+        liveLocalActionExecutedForTurn = false
+        lastLiveUserTranscript = ""
         val s = settings.value
         val langInstruction = when (s.languageMode) {
             LanguageMode.BENGALI -> "Always speak and respond strictly in natural, fluent Bengali (বাংলা)."
@@ -1219,7 +1219,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
-                            scheduleNextListen(180L)
+                            scheduleNextListen(60L)
                         } else {
                             _phase.value = AssistantPhase.IDLE
                         }
@@ -1272,7 +1272,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 950L,
+            silenceTimeoutMs = 580L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 12_000L,
             onWavReady = { wavBytes ->
@@ -1992,32 +1992,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
                     _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
-                    return@launch
                 }
-                val s = settings.value
-                val localeTag = when (s.languageMode) {
-                    LanguageMode.BENGALI -> "bn-BD"
-                    LanguageMode.ENGLISH -> "en-US"
-                    LanguageMode.ARABIC -> "ar-SA"
-                    LanguageMode.HINDI -> "hi-IN"
-                    LanguageMode.NEPALI -> "ne-NP"
-                    LanguageMode.AUTO -> "bn-BD"
-                }
-                ForegroundAssistantService.start(
-                    context = appContext,
-                    assistantName = s.assistantName,
-                    wakeWord = s.wakeWord,
-                    localeTag = localeTag,
-                    handsFreeMode = _handsFreeActive.value,
-                    startPaused = appInForeground && _handsFreeActive.value
-                )
-                settingsManager.setBackgroundListeningEnabled(true)
-                _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening enabled"))
+                // Upgrade background listening straight to real-time Gemini Live for zero-delay responses!
+                startHandsFreeSession()
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Background Gemini Live listening enabled"))
             } else {
-                _handsFreeActive.value = false
-                sessionContinuousActive = false
-                ForegroundAssistantService.stop(appContext)
-                settingsManager.setBackgroundListeningEnabled(false)
+                stopHandsFreeSession()
                 _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening stopped"))
             }
             refreshSystemSnapshot()
