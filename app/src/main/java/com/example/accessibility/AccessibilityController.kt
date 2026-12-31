@@ -71,6 +71,33 @@ class AccessibilityController(private val context: Context) {
         }
     }
 
+    suspend fun tapControlWithScroll(label: String, maxScrolls: Int = 2): ToolExecutionResult {
+        val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_tap")
+        if (service.tapElementByLabel(label)) {
+            return ToolExecutionResult(
+                toolName = "screen_tap",
+                status = ExecutionStatus.SUCCESS,
+                message = "Tapped \"$label\"."
+            )
+        }
+        repeat(maxScrolls) {
+            if (!service.performScroll("down")) return@repeat
+            kotlinx.coroutines.delay(260L)
+            if (service.tapElementByLabel(label)) {
+                return ToolExecutionResult(
+                    toolName = "screen_tap",
+                    status = ExecutionStatus.SUCCESS,
+                    message = "Scrolled and tapped \"$label\"."
+                )
+            }
+        }
+        return ToolExecutionResult(
+            toolName = "screen_tap",
+            status = ExecutionStatus.FAILED,
+            message = "Could not find \"$label\" on screen."
+        )
+    }
+
     fun enterText(fieldLabel: String, text: String): ToolExecutionResult {
         val service = JarvisAccessibilityService.instance ?: return notEnabledResult("screen_type")
         val ok = service.enterTextInFocusedOrMatchedField(fieldLabel, text)

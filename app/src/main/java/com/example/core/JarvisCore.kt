@@ -139,6 +139,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private var sessionContinuousActive = false
     @Volatile
     private var liveSessionFallbackActive = false
+    @Volatile
+    private var liveToolExecutedForTurn = false
+    @Volatile
+    private var liveLocalActionExecutedForTurn = false
+    @Volatile
+    private var lastLiveUserTranscript = ""
     private var appInForeground = true
     private var lastWakeText = ""
     private var lastWakeTimeMs = 0L
@@ -1089,6 +1095,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onUserTranscriptUpdate(partial: String) {
+                    lastLiveUserTranscript = partial
                     viewModelScope.launch {
                         if (!_geminiSpeaking.value) {
                             _phase.value = AssistantPhase.LISTENING
@@ -1105,6 +1112,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
                 override fun onAssistantSpeakingChanged(speaking: Boolean) {
                     viewModelScope.launch {
+                        if (speaking && !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && lastLiveUserTranscript.isNotBlank()) {
+                            // Execute physical phone action right as Tasfia starts answering!
+                            val cmd = lastLiveUserTranscript
+                            liveLocalActionExecutedForTurn = true
+                            viewModelScope.launch {
+                                tryExecuteLiveActionSilently(cmd)
+                            }
+                        }
                         _phase.value = when {
                             speaking -> AssistantPhase.SPEAKING
                             _handsFreeActive.value || sessionContinuousActive -> AssistantPhase.LISTENING
@@ -1114,6 +1129,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onToolCall(calls: List<GeminiLiveClient.LiveToolCall>) {
+                    liveToolExecutedForTurn = true
                     viewModelScope.launch {
                         _phase.value = AssistantPhase.EXECUTING
                         val responses = mutableListOf<GeminiLiveClient.LiveToolResponse>()
@@ -1138,13 +1154,23 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onTurnComplete(userText: String, assistantText: String) {
+                    val effectiveUser = userText.ifBlank { lastLiveUserTranscript }
+                    val shouldRunFallback = !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && effectiveUser.isNotBlank()
+                    liveToolExecutedForTurn = false
+                    liveLocalActionExecutedForTurn = false
+                    lastLiveUserTranscript = ""
+                    if (shouldRunFallback) {
+                        viewModelScope.launch {
+                            tryExecuteLiveActionSilently(effectiveUser)
+                        }
+                    }
                     viewModelScope.launch(Dispatchers.IO) {
-                        if (userText.isNotBlank()) {
+                        if (effectiveUser.isNotBlank()) {
                             conversationDao.insert(
                                 ConversationMessageEntity(
                                     role = "user",
-                                    text = userText,
-                                    language = if (containsBengali(userText)) "bn" else "en"
+                                    text = effectiveUser,
+                                    language = if (containsBengali(effectiveUser)) "bn" else "en"
                                 )
                             )
                         }
@@ -1188,6 +1214,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onSessionClosed() {
+                    liveToolExecutedForTurn = false
+                    liveLocalActionExecutedForTurn = false
                     viewModelScope.launch {
                         if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
@@ -1202,9 +1230,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun executeLiveToolCall(call: GeminiLiveClient.LiveToolCall): ToolExecutionResult {
-        // When running in background, install_apk opens Downloads/browser download history directly so user can install immediately
         if (call.name == "install_apk" && !appInForeground) {
             return deviceController.openDownloads()
+        }
+        if (call.name == "screen_tap") {
+            val label = call.args["label"].orEmpty()
+            val result = accessibilityController.tapControlWithScroll(label)
+            _activeStatusLine.value = result.message
+            return result
         }
         val tool = toolRegistry.getTool(call.name)
             ?: return ToolExecutionResult(
@@ -1433,6 +1466,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     fun submitCommand(rawInput: String) {
+        dispatchCommand(rawInput, skipInstant = false)
+    }
+
+    private fun dispatchCommand(rawInput: String, skipInstant: Boolean) {
         val text = rawInput.trim()
         val media = _attachedMedia.value
         if (text.isEmpty() && media?.bitmap == null) return
@@ -1446,7 +1483,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         lastUserPrompt = displayPrompt
 
         // Ultra-fast local execution for direct phone-control voice commands (<15ms, zero network wait!)
-        if (media?.bitmap == null && tryExecuteInstantLocalCommand(displayPrompt)) {
+        if (!skipInstant && media?.bitmap == null && tryExecuteInstantLocalCommand(displayPrompt)) {
             return
         }
 
@@ -2423,28 +2460,92 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun tryExecuteInstantLocalCommand(rawText: String): Boolean {
+    private suspend fun tryExecuteLiveActionSilently(rawText: String) {
+        val match = matchPhoneAction(rawText) ?: return
+        val (result, _) = match
+        _lastToolTrace.value = listOf(result)
+        _activeStatusLine.value = result.message
+        Log.i(TAG, "Live instant action executed: ${result.toolName} -> ${result.status} (${result.message})")
+    }
+
+    private suspend fun matchPhoneAction(rawText: String): Pair<ToolExecutionResult, String>? {
         val q = rawText.trim().lowercase()
+            .replace("।", "")
+            .replace(".", "")
+            .replace(",", "")
+            .trim()
         val isBn = containsBengali(rawText)
 
-        val match: Pair<ToolExecutionResult, String>? = when {
-            q in listOf("home", "go home", "হোম", "হোমে যাও", "হোম স্ক্রিন") ->
+        // 1. Specific Settings sub-sections FIRST (before general "settings")
+        val settingSection: Pair<String, String>? = when {
+            q.contains("wifi") || q.contains("wi-fi") || q.contains("ওয়াইফাই") || q.contains("ওয়াইফাই") ->
+                "wifi" to (if (isBn) "ওয়াইফাই সেটিংস খুলছি।" else "Opening Wi-Fi settings.")
+            q.contains("bluetooth") || q.contains("ব্লুটুথ") ->
+                "bluetooth" to (if (isBn) "ব্লুটুথ সেটিংস খুলছি।" else "Opening Bluetooth settings.")
+            q.contains("display") || q.contains("ডিসপ্লে") ->
+                "display" to (if (isBn) "ডিসপ্লে সেটিংস খুলছি।" else "Opening Display settings.")
+            q.contains("sound settings") || q.contains("সাউন্ড সেটিং") ->
+                "sound" to (if (isBn) "সাউন্ড সেটিংস খুলছি।" else "Opening Sound settings.")
+            q.contains("storage") || q.contains("স্টোরেজ") ->
+                "storage" to (if (isBn) "স্টোরেজ সেটিংস খুলছি।" else "Opening Storage settings.")
+            q.contains("battery saver") || q.contains("পাওয়ার সেভার") || q.contains("পাওয়ার সেভার") ->
+                "battery_saver" to (if (isBn) "ব্যাটারি সেভার খুলছি।" else "Opening Battery Saver.")
+            q.contains("battery settings") || q.contains("ব্যাটারি সেটিং") ->
+                "battery" to (if (isBn) "ব্যাটারি সেটিংস খুলছি।" else "Opening Battery settings.")
+            q.contains("developer") || q.contains("ডেভেলপার") ->
+                "developer" to (if (isBn) "ডেভেলপার অপশন খুলছি।" else "Opening Developer options.")
+            q.contains("accessibility") || q.contains("এক্সেসিবিলিটি") || q.contains("অ্যাক্সেসিবিলিটি") ->
+                "accessibility" to (if (isBn) "অ্যাক্সেসিবিলিটি সেটিংস খুলছি।" else "Opening Accessibility settings.")
+            q.contains("location") || q.contains("gps") || q.contains("লোকেশন") ->
+                "location" to (if (isBn) "লোকেশন সেটিংস খুলছি।" else "Opening Location settings.")
+            q.contains("airplane") || q.contains("flight mode") || q.contains("এয়ারপ্লেন") || q.contains("ফ্লাইট মোড") ->
+                "airplane" to (if (isBn) "ফ্লাইট মোড সেটিংস খুলছি।" else "Opening Airplane mode settings.")
+            q.contains("hotspot") || q.contains("হটস্পট") ->
+                "hotspot" to (if (isBn) "হটস্পট সেটিংস খুলছি।" else "Opening Hotspot settings.")
+            q.contains("mobile data") || q.contains("মোবাইল ডাটা") || q.contains("ডাটা সেটিং") ->
+                "data" to (if (isBn) "মোবাইল ডাটা সেটিংস খুলছি।" else "Opening Mobile Data settings.")
+            q.contains("security") || q.contains("সিকিউরিটি") ->
+                "security" to (if (isBn) "সিকিউরিটি সেটিংস খুলছি।" else "Opening Security settings.")
+            q.contains("language settings") || q.contains("ভাষা সেটিং") || q.contains("ল্যাঙ্গুয়েজ সেটিং") || q.contains("ল্যাংগুয়েজ সেটিং") ->
+                "language" to (if (isBn) "ল্যাঙ্গুয়েজ সেটিংস খুলছি।" else "Opening Language settings.")
+            q.contains("unknown app") || q.contains("unknown source") || q.contains("আননোন অ্যাপ") ->
+                "unknown_apps" to (if (isBn) "আননোন অ্যাপ ইন্সটল সেটিংস খুলছি।" else "Opening Install Unknown Apps settings.")
+            q.contains("app settings") || q.contains("manage apps") || q.contains("অ্যাপ সেটিং") || q.contains("অ্যাপ ম্যানেজার") ->
+                "apps" to (if (isBn) "অ্যাপস সেটিংস খুলছি।" else "Opening Apps settings.")
+            q.contains("permission") || q.contains("পারমিশন") ->
+                "permissions" to (if (isBn) "অ্যাপ পারমিশন খুলছি।" else "Opening app permissions.")
+            q.contains("setting") || q.contains("সেটিং") ->
+                "main" to (if (isBn) "সেটিংস ওপেন করে দিয়েছি।" else "Opened Settings.")
+            else -> null
+        }
+        if (settingSection != null && (
+                q.contains("open") || q.contains("ওপেন") || q.contains("খোল") || q.contains("খুল") ||
+                q.contains("যাও") || q.contains("ঢোক") || q.contains("দেখাও") || q.contains("চালু") ||
+                q.split(" ").size <= 3
+            )
+        ) {
+            return deviceController.openSettingsScreen(settingSection.first) to settingSection.second
+        }
+
+        // 2. Direct hardware, navigation, gestures, downloads, APK, routines
+        val direct: Pair<ToolExecutionResult, String>? = when {
+            q in listOf("home", "go home", "হোম", "হোমে যাও", "হোম স্ক্রিন") || q.contains("হোমে যাও") ->
                 accessibilityController.systemNav("home") to (if (isBn) "হোম স্ক্রিনে যাচ্ছি।" else "Going home.")
-            q in listOf("back", "go back", "ব্যাক", "পিছনে", "পিছনে যাও") ->
+            q in listOf("back", "go back", "ব্যাক", "পিছনে", "পিছনে যাও") || q.contains("ব্যাক করো") || q.contains("পিছনে যাও") ->
                 accessibilityController.systemNav("back") to (if (isBn) "পিছনে যাচ্ছি।" else "Going back.")
-            q in listOf("recents", "recent apps", "রিসেন্ট", "রিসেন্ট অ্যাপ") ->
+            q.contains("recents") || q.contains("recent apps") || q.contains("রিসেন্ট") ->
                 accessibilityController.systemNav("recents") to (if (isBn) "রিসেন্ট অ্যাপ দেখাচ্ছি।" else "Opening recents.")
-            q in listOf("notifications", "open notifications", "নোটিফিকেশন", "নোটিফিকেশন দেখাও") ->
+            q.contains("open notification") || q.contains("নোটিফিকেশন দেখাও") || q.contains("নোটিফিকেশন খোলো") ->
                 accessibilityController.systemNav("notifications") to (if (isBn) "নোটিফিকেশন খুলছি।" else "Opening notifications.")
-            q in listOf("quick settings", "control panel", "কুইক সেটিংস", "কন্ট্রোল প্যানেল") ->
+            q.contains("quick settings") || q.contains("control panel") || q.contains("কুইক সেটিংস") || q.contains("কন্ট্রোল প্যানেল") ->
                 accessibilityController.systemNav("quick_settings") to (if (isBn) "কুইক সেটিংস খুলছি।" else "Opening quick settings.")
-            q in listOf("screenshot", "take screenshot", "স্ক্রিনশট", "স্ক্রিনশট নাও") ->
+            q.contains("screenshot") || q.contains("স্ক্রিনশট") ->
                 accessibilityController.systemNav("screenshot") to (if (isBn) "স্ক্রিনশট নিচ্ছি।" else "Taking screenshot.")
-            q in listOf("lock screen", "lock phone", "ফোন লক", "স্ক্রিন লক", "লক করো") ->
+            q.contains("lock screen") || q.contains("lock phone") || q.contains("ফোন লক") || q.contains("স্ক্রিন লক") ->
                 accessibilityController.systemNav("lock_screen") to (if (isBn) "ফোন লক করছি।" else "Locking screen.")
-            q in listOf("power menu", "power dialog", "পাওয়ার মেনু", "পাওয়ার মেনু") ->
+            q.contains("power menu") || q.contains("power dialog") || q.contains("পাওয়ার মেনু") || q.contains("পাওয়ার মেনু") ->
                 accessibilityController.systemNav("power_dialog") to (if (isBn) "পাওয়ার মেনু খুলছি।" else "Opening power menu.")
-            q in listOf("split screen", "স্প্লিট স্ক্রিন") ->
+            q.contains("split screen") || q.contains("স্প্লিট স্ক্রিন") ->
                 accessibilityController.systemNav("split_screen") to (if (isBn) "স্প্লিট স্ক্রিন চালু করছি।" else "Toggling split screen.")
             q.contains("torch on") || q.contains("flashlight on") || q.contains("টর্চ জ্বালাও") || q.contains("টর্চ অন") || q.contains("ফ্ল্যাশলাইট অন") || q.contains("ফ্ল্যাশ অন") ->
                 deviceController.setTorch(true) to (if (isBn) "টর্চ জ্বালিয়ে দিয়েছি।" else "Flashlight turned on.")
@@ -2460,27 +2561,33 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 deviceController.controlBrightness("up") to (if (isBn) "স্ক্রিনের আলো বাড়িয়েছি।" else "Brightness increased.")
             q.contains("brightness down") || q.contains("আলো কমাও") || q.contains("ব্রাইটনেস কমাও") ->
                 deviceController.controlBrightness("down") to (if (isBn) "স্ক্রিনের আলো কমিয়েছি।" else "Brightness decreased.")
-            q in listOf("silent", "silent mode", "ফোন সাইলেন্ট", "সাইলেন্ট করো") ->
+            q in listOf("silent", "silent mode", "ফোন সাইলেন্ট", "সাইলেন্ট করো") || q.contains("সাইলেন্ট করো") ->
                 deviceController.setRingerMode("silent") to (if (isBn) "ফোন সাইলেন্ট মোডে দিয়েছি।" else "Silent mode enabled.")
-            q in listOf("vibrate", "vibrate mode", "ভাইব্রেট করো") ->
+            q in listOf("vibrate", "vibrate mode", "ভাইব্রেট করো") || q.contains("ভাইব্রেট করো") ->
                 deviceController.setRingerMode("vibrate") to (if (isBn) "ভাইব্রেট মোডে দিয়েছি।" else "Vibrate mode enabled.")
             q in listOf("normal mode", "ring mode", "নরমাল মোড", "সাউন্ড অন") ->
                 deviceController.setRingerMode("normal") to (if (isBn) "নরমাল সাউন্ড মোড চালু হয়েছে।" else "Normal ringer restored.")
-            q in listOf("scroll down", "নিচে নামাও", "স্ক্রল ডাউন", "নিচে যাও") ->
+            q.contains("scroll down") || q.contains("নিচে নামাও") || q.contains("স্ক্রল ডাউন") || q.contains("নিচে যাও") || q.contains("নিচে নামো") ->
                 accessibilityController.scroll("down") to (if (isBn) "নিচে স্ক্রল করেছি।" else "Scrolled down.")
-            q in listOf("scroll up", "উপরে উঠাও", "স্ক্রল আপ", "উপরে যাও") ->
+            q.contains("scroll up") || q.contains("উপরে উঠাও") || q.contains("স্ক্রল আপ") || q.contains("উপরে যাও") ->
                 accessibilityController.scroll("up") to (if (isBn) "উপরে স্ক্রল করেছি।" else "Scrolled up.")
-            q in listOf("swipe up", "next reel", "next video", "পরের ভিডিও", "সোয়াইপ আপ") ->
+            q.contains("swipe up") || q.contains("next reel") || q.contains("next video") || q.contains("পরের ভিডিও") || q.contains("সোয়াইপ আপ") ->
                 accessibilityController.swipe("up") to (if (isBn) "পরের ভিডিওতে গেছি।" else "Swiped up.")
-            q in listOf("swipe down", "previous video", "আগের ভিডিও", "সোয়াইপ ডাউন") ->
+            q.contains("swipe down") || q.contains("previous video") || q.contains("আগের ভিডিও") || q.contains("সোয়াইপ ডাউন") ->
                 accessibilityController.swipe("down") to (if (isBn) "আগের ভিডিওতে গেছি।" else "Swiped down.")
-            q in listOf("press enter", "press send", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "সার্চ করো") ->
+            q.contains("press enter") || q.contains("press send") || q.contains("পাঠিয়ে দাও") || q.contains("পাঠিয়ে দাও") ->
                 accessibilityController.pressEnterOrSend() to (if (isBn) "সেন্ড করেছি।" else "Pressed send.")
-            q.contains("install apk") || q.contains("apk install") || q.contains("ইন্সটল করো") || q.contains("ইনস্টল করো") || q.contains("apk ইন্সটল") || q.contains("apk ইনস্টল") -> {
-                _systemEvents.tryEmit(SystemEvent.LaunchApkPicker)
-                val reply = if (isBn) "APK ফাইলটি সিলেক্ট করুন, আমি এখনই ইন্সটলার খুলে দিচ্ছি।" else "Select the APK file to open Android Installer."
-                ToolExecutionResult("install_apk", ExecutionStatus.OPENED, reply) to reply
+            q.contains("install apk") || q.contains("apk install") || q.contains("apk ইন্সটল") || q.contains("apk ইনস্টল") || q.contains("এপিকে ইন্সটল") || q.contains("এপিকে ইনস্টল") -> {
+                if (appInForeground) {
+                    _systemEvents.tryEmit(SystemEvent.LaunchApkPicker)
+                    val reply = if (isBn) "APK ফাইলটি সিলেক্ট করুন, আমি এখনই ইন্সটলার খুলে দিচ্ছি।" else "Select the APK file to open Android Installer."
+                    ToolExecutionResult("install_apk", ExecutionStatus.OPENED, reply) to reply
+                } else {
+                    deviceController.openDownloads() to (if (isBn) "ডাউনলোড ফোল্ডার খুলছি, APK-তে ট্যাপ করে ইন্সটল করুন।" else "Opening Downloads so you can install the APK.")
+                }
             }
+            q.contains("download") || q.contains("ডাউনলোড") ->
+                deviceController.openDownloads() to (if (isBn) "ডাউনলোড ফোল্ডার খুলছি।" else "Opening Downloads.")
             q.contains("night mode") || q.contains("sleep mode") || q.contains("রাতের মোড") || q.contains("স্লিপ মোড") ->
                 deviceController.runSmartRoutine("night") to (if (isBn) "রাতের মোড চালু করেছি—ভাইব্রেট, কম আলো ও টর্চ বন্ধ।" else "Night mode activated.")
             q.contains("meeting mode") || q.contains("focus mode") || q.contains("মিটিং মোড") || q.contains("ফোকাস মোড") ->
@@ -2495,16 +2602,6 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 deviceController.controlMedia("next") to (if (isBn) "পরের গানে যাচ্ছি।" else "Next track.")
             q in listOf("previous song", "prev song", "আগের গান") ->
                 deviceController.controlMedia("previous") to (if (isBn) "আগের গানে যাচ্ছি।" else "Previous track.")
-            q.contains("wifi settings") || q.contains("ওয়াইফাই সেটিংস") || q.contains("ওয়াইফাই সেটিংস") ->
-                deviceController.openSettingsScreen("wifi") to (if (isBn) "ওয়াইফাই সেটিংস খুলছি।" else "Opening Wi-Fi settings.")
-            q.contains("bluetooth settings") || q.contains("ব্লুটুথ সেটিংস") ->
-                deviceController.openSettingsScreen("bluetooth") to (if (isBn) "ব্লুটুথ সেটিংস খুলছি।" else "Opening Bluetooth settings.")
-            q.contains("hotspot") || q.contains("হটস্পট") ->
-                deviceController.openSettingsScreen("hotspot") to (if (isBn) "হটস্পট সেটিংস খুলছি।" else "Opening Hotspot settings.")
-            q.contains("battery saver") || q.contains("পাওয়ার সেভার") || q.contains("পাওয়ার সেভার") ->
-                deviceController.openSettingsScreen("battery_saver") to (if (isBn) "ব্যাটারি সেভার সেটিংস খুলছি।" else "Opening Battery Saver.")
-            q.contains("downloads") || q.contains("ডাউনলোড ফোল্ডার") || q.contains("ডাউনলোড") ->
-                deviceController.openSettingsScreen("downloads") to (if (isBn) "ডাউনলোড ফোল্ডার খুলছি।" else "Opening Downloads.")
             q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে") || q.contains("সময় কত") || q in listOf("time", "what time is it") -> {
                 val nowStr = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date())
                 val reply = if (isBn) "এখন সময় $nowStr।" else "It is $nowStr."
@@ -2516,31 +2613,75 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 val reply = if (isBn) "ব্যাটারি এখন ${t.batteryPercent} শতাংশ, $statusText।" else "Battery is at ${t.batteryPercent}%, $statusText."
                 ToolExecutionResult("get_battery_status", ExecutionStatus.SUCCESS, reply) to reply
             }
-            q.startsWith("open ") && q.split(" ").size <= 3 -> {
-                val target = rawText.trim().substring(5).trim()
-                val res = appLauncher.launchApp(target)
-                val reply = if (res.status == ExecutionStatus.OPENED) {
-                    if (isBn) "$target ওপেন করছি।" else "Opening $target."
-                } else res.message
-                res to reply
-            }
-            q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") -> {
-                val target = rawText.trim()
-                    .removeSuffix("ওপেন করো")
-                    .removeSuffix("খোলো")
-                    .removeSuffix("চালু করো")
-                    .trim()
-                if (target.isNotBlank() && target.split(" ").size <= 2) {
-                    val res = appLauncher.launchApp(target)
-                    val reply = if (res.status == ExecutionStatus.OPENED) "$target ওপেন করছি।" else res.message
-                    res to reply
-                } else null
-            }
             else -> null
-        } ?: return false
+        }
+        if (direct != null) return direct
 
-        val (result, spokenReply) = match ?: return false
+        // 3. Open any installed app ("open youtube" / "ইউটিউব ওপেন করো" / "ক্রোম খোলো")
+        val openTarget = when {
+            q.startsWith("open ") && q.split(" ").size <= 4 -> rawText.trim().substring(5).trim()
+            q.endsWith(" ওপেন করো") -> rawText.trim().removeSuffix("ওপেন করো").trim()
+            q.endsWith(" খোলো") -> rawText.trim().removeSuffix("খোলো").trim()
+            q.endsWith(" চালু করো") -> rawText.trim().removeSuffix("চালু করো").trim()
+            else -> ""
+        }
+        if (openTarget.isNotBlank() && openTarget.split(" ").size <= 3) {
+            val appRes = appLauncher.launchApp(openTarget)
+            if (appRes.status == ExecutionStatus.OPENED) {
+                return appRes to (if (isBn) "$openTarget ওপেন করছি।" else "Opening $openTarget.")
+            }
+            // If it's NOT an app name, try tapping that exact option on screen (e.g. inside Settings!)
+            if (accessibilityConnected.value) {
+                val tapRes = accessibilityController.tapControlWithScroll(openTarget)
+                if (tapRes.status == ExecutionStatus.SUCCESS) {
+                    return tapRes to (if (isBn) "$openTarget-এ ঢুকে দিয়েছি।" else "Opened $openTarget on screen.")
+                }
+            }
+            return appRes to appRes.message
+        }
+
+        // 4. Tap/enter any on-screen option inside Settings or any app ("About phone ঢোকো", "tap Battery")
+        val tapTarget = when {
+            q.startsWith("tap ") -> rawText.trim().substring(4).trim()
+            q.startsWith("click ") -> rawText.trim().substring(6).trim()
+            q.endsWith(" ঢোকো") -> rawText.trim().removeSuffix("ঢোকো").removeSuffix("এ").removeSuffix("-এ").removeSuffix("তে").trim()
+            q.endsWith(" ট্যাপ করো") -> rawText.trim().removeSuffix("ট্যাপ করো").trim()
+            q.endsWith(" ক্লিক করো") -> rawText.trim().removeSuffix("ক্লিক করো").trim()
+            else -> ""
+        }
+        if (tapTarget.isNotBlank() && tapTarget.split(" ").size <= 4 && accessibilityConnected.value) {
+            val tapRes = accessibilityController.tapControlWithScroll(tapTarget)
+            return tapRes to (if (tapRes.status == ExecutionStatus.SUCCESS) {
+                if (isBn) "$tapTarget-এ ঢুকে দিয়েছি।" else "Tapped $tapTarget."
+            } else tapRes.message)
+        }
+
+        return null
+    }
+
+    private fun tryExecuteInstantLocalCommand(rawText: String): Boolean {
+        val isBn = containsBengali(rawText)
+        val q = rawText.trim().lowercase()
+        val likelyInstant = q.contains("setting") || q.contains("সেটিং") || q.contains("torch") ||
+            q.contains("টর্চ") || q.contains("flashlight") || q.contains("volume") || q.contains("ভলিউম") ||
+            q.contains("সাউন্ড") || q.contains("brightness") || q.contains("আলো") || q.contains("ব্রাইটনেস") ||
+            q.contains("screenshot") || q.contains("স্ক্রিনশট") || q.contains("lock") || q.contains("লক") ||
+            q.contains("scroll") || q.contains("স্ক্রল") || q.contains("নিচে") || q.contains("উপরে") ||
+            q.contains("swipe") || q.contains("সোয়াইপ") || q.contains("silent") || q.contains("সাইলেন্ট") ||
+            q.contains("vibrate") || q.contains("ভাইব্রেট") || q.contains("download") || q.contains("ডাউনলোড") ||
+            q.contains("apk") || q.contains("এপিকে") || q.startsWith("open ") || q.startsWith("tap ") ||
+            q.startsWith("click ") || q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") ||
+            q.endsWith(" ঢোকো") || q.contains("হোমে যাও") || q.contains("ব্যাক") || q.contains("back") ||
+            q.contains("home") || q.contains("ব্যাটারি কত") || q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে")
+        if (!likelyInstant) return false
+
         viewModelScope.launch {
+            val match = matchPhoneAction(rawText)
+            if (match == null) {
+                dispatchCommand(rawText, skipInstant = true)
+                return@launch
+            }
+            val (result, spokenReply) = match
             conversationDao.insert(
                 ConversationMessageEntity(
                     role = "user",
@@ -2564,7 +2705,6 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 )
             )
             _activeStatusLine.value = ""
-            // Always speak confirmations in Gemini's real female voice (Aoede)
             speakWithPreferredEngine(
                 text = displayText,
                 preferBengali = isBn || containsBengali(displayText),

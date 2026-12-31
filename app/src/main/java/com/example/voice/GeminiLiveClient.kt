@@ -132,6 +132,9 @@ class GeminiLiveClient {
     private var lastPlaybackByteTimeMs = 0L
 
     @Volatile
+    private var serverTurnComplete = AtomicBoolean(false)
+
+    @Volatile
     private var cachedLiveKey = ""
 
     @Volatile
@@ -175,7 +178,7 @@ class GeminiLiveClient {
                 listener.onFallbackNeeded("No Live model enabled for this API key.")
                 return@launch
             }
-            connectToLiveModel(cleanKey, models, 0, safeVoice, systemInstruction, toolsJson, includeTools = true)
+            connectToLiveModel(cleanKey, models, 0, safeVoice, systemInstruction, toolsJson, includeTools = true, includeVadPadding = true)
         }
     }
 
@@ -241,7 +244,8 @@ class GeminiLiveClient {
         voiceName: String,
         systemInstruction: String,
         toolsJson: JSONArray?,
-        includeTools: Boolean
+        includeTools: Boolean,
+        includeVadPadding: Boolean
     ) {
         if (closing.get()) return
         if (index >= models.size) {
@@ -254,7 +258,7 @@ class GeminiLiveClient {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encodedKey"
         val request = Request.Builder().url(url).build()
 
-        Log.i(TAG, "Connecting Gemini Live model=$modelId voice=$voiceName tools=$includeTools")
+        Log.i(TAG, "Connecting Gemini Live model=$modelId voice=$voiceName tools=$includeTools padding=$includeVadPadding")
         var didCompleteSetup = false
 
         val ws = okHttp.newWebSocket(request, object : WebSocketListener() {
@@ -287,7 +291,9 @@ class GeminiLiveClient {
                             put("disabled", false)
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                            put("prefixPaddingMs", 220)
+                            if (includeVadPadding) {
+                                put("prefixPaddingMs", 220)
+                            }
                             put("silenceDurationMs", 420)
                         })
                     })
@@ -325,7 +331,7 @@ class GeminiLiveClient {
                 if (closing.get()) return
                 Log.w(TAG, "Gemini Live failed on $modelId (http=${response?.code}): ${t.message}")
                 if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools)
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools, includeVadPadding)
                 } else {
                     stopInternal(notifyClosed = false)
                     listener?.onFallbackNeeded(t.message ?: "Live WebSocket error")
@@ -335,11 +341,13 @@ class GeminiLiveClient {
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (closing.get()) return
                 Log.i(TAG, "Gemini Live closed on $modelId (code=$code, reason=$reason)")
-                if (!didCompleteSetup && includeTools && (code == 1007 || reason.contains("tool", true) || reason.contains("unknown", true))) {
-                    // Retry same model without tools if preview rejected schema
-                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = false)
+                if (!didCompleteSetup && includeVadPadding && (code == 1007 || reason.contains("prefixPadding", true) || reason.contains("unknown", true))) {
+                    // FIRST strip prefixPaddingMs while KEEPING tools enabled!
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = includeTools, includeVadPadding = false)
+                } else if (!didCompleteSetup && includeTools && (code == 1007 || reason.contains("tool", true) || reason.contains("function", true))) {
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = false, includeVadPadding = false)
                 } else if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools = true)
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools = true, includeVadPadding = true)
                 } else {
                     stopInternal(notifyClosed = true)
                 }
@@ -417,6 +425,7 @@ class GeminiLiveClient {
                     if (b64.isNotBlank()) {
                         val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
                         if (pcm != null && pcm.isNotEmpty()) {
+                            serverTurnComplete.set(false)
                             lastPlaybackByteTimeMs = System.currentTimeMillis()
                             if (!_isSpeaking.value) {
                                 _isSpeaking.value = true
@@ -430,6 +439,7 @@ class GeminiLiveClient {
         }
 
         if (serverContent.optBoolean("turnComplete", false)) {
+            serverTurnComplete.set(true)
             val uTxt = userTurnBuffer.toString().trim()
             val aTxt = modelTurnBuffer.toString().trim()
             userTurnBuffer.setLength(0)
@@ -521,7 +531,7 @@ class GeminiLiveClient {
                     val rms = if (sampleCount > 0) sqrt(sumSq / sampleCount) else 0.0
                     _rmsLevel.value = ((rms - 120.0) / 3400.0).toFloat().coerceIn(0.04f, 1f)
 
-                    val recentlySpeaking = _isSpeaking.value || (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 220L
+                    val recentlySpeaking = _isSpeaking.value || (System.currentTimeMillis() - lastPlaybackByteTimeMs) < 55L
                     if (!hasHardwareAec && recentlySpeaking) {
                         continue
                     }
@@ -567,7 +577,7 @@ class GeminiLiveClient {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(minBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
@@ -577,13 +587,17 @@ class GeminiLiveClient {
             try {
                 track.play()
                 while (isActive && !closing.get()) {
-                    val pcm = pcmOutQueue.poll(120, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(35, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
                         track.write(pcm, 0, pcm.size)
-                    } else if (_isSpeaking.value && (System.currentTimeMillis() - lastPlaybackByteTimeMs) > 300L) {
-                        _isSpeaking.value = false
-                        listener?.onAssistantSpeakingChanged(false)
+                    } else if (_isSpeaking.value) {
+                        val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 45L) || elapsed > 120L
+                        if (readyToReopen) {
+                            _isSpeaking.value = false
+                            listener?.onAssistantSpeakingChanged(false)
+                        }
                     }
                 }
             } catch (e: CancellationException) {

@@ -31,10 +31,30 @@ class AppLauncher(private val context: Context) {
         "মেসেঞ্জার" to listOf("com.facebook.orca"),
         "spotify" to listOf("com.spotify.music"),
         "play store" to listOf("com.android.vending"),
+        "প্লে স্টোর" to listOf("com.android.vending"),
         "settings" to listOf("com.android.settings"),
+        "setting" to listOf("com.android.settings"),
         "সেটিংস" to listOf("com.android.settings"),
-        "camera" to listOf("com.android.camera", "com.google.android.GoogleCamera", "com.sec.android.app.camera"),
-        "ক্যামেরা" to listOf("com.android.camera", "com.google.android.GoogleCamera", "com.sec.android.app.camera")
+        "সেটিং" to listOf("com.android.settings"),
+        "camera" to listOf("com.android.camera", "com.google.android.GoogleCamera", "com.sec.android.app.camera", "com.oplus.camera"),
+        "ক্যামেরা" to listOf("com.android.camera", "com.google.android.GoogleCamera", "com.sec.android.app.camera", "com.oplus.camera"),
+        "gallery" to listOf("com.google.android.apps.photos", "com.sec.android.gallery3d", "com.miui.gallery", "com.coloros.gallery3d"),
+        "গ্যালারি" to listOf("com.google.android.apps.photos", "com.sec.android.gallery3d", "com.miui.gallery", "com.coloros.gallery3d"),
+        "calculator" to listOf("com.google.android.calculator", "com.sec.android.app.popupcalculator", "com.miui.calculator"),
+        "ক্যালকুলেটর" to listOf("com.google.android.calculator", "com.sec.android.app.popupcalculator", "com.miui.calculator"),
+        "clock" to listOf("com.google.android.deskclock", "com.sec.android.app.clockpackage"),
+        "ঘড়ি" to listOf("com.google.android.deskclock", "com.sec.android.app.clockpackage"),
+        "files" to listOf("com.google.android.apps.nbu.files", "com.sec.android.app.myfiles", "com.mi.android.globalFileexplorer"),
+        "ফাইল" to listOf("com.google.android.apps.nbu.files", "com.sec.android.app.myfiles", "com.mi.android.globalFileexplorer"),
+        "ফাইলস" to listOf("com.google.android.apps.nbu.files", "com.sec.android.app.myfiles", "com.mi.android.globalFileexplorer"),
+        "tiktok" to listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+        "টিকটক" to listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+        "termux" to listOf("com.termux"),
+        "টারমাক্স" to listOf("com.termux"),
+        "phone" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
+        "ফোন" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
+        "messages" to listOf("com.google.android.apps.messaging", "com.samsung.android.messaging"),
+        "মেসেজ" to listOf("com.google.android.apps.messaging", "com.samsung.android.messaging")
     )
 
     fun getLaunchableApps(): List<InstalledAppInfo> {
