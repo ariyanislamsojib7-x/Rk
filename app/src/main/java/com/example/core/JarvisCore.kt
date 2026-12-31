@@ -43,6 +43,7 @@ import com.example.services.ForegroundAssistantService
 import com.example.services.JarvisNotificationListenerService
 import com.example.services.LiveWeather
 import com.example.services.NotificationDigest
+import com.example.services.ScreenShareService
 import com.example.services.WeatherCityPreset
 import com.example.services.WeatherService
 import com.example.ui.theme.AppThemeId
@@ -141,6 +142,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private val elevenLabsPlayer = ElevenLabsTtsPlayer(appContext)
     private var ttsJob: Job? = null
     private var listenRetryJob: Job? = null
+    private var screenShareStreamJob: Job? = null
     private val _geminiSpeaking = MutableStateFlow(false)
     private var sessionContinuousActive = false
     @Volatile
@@ -324,6 +326,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val activeNotifications: StateFlow<List<NotificationDigest>> = JarvisNotificationListenerService.activeDigest
     val foregroundServiceRunning: StateFlow<Boolean> = ForegroundAssistantService.isServiceRunning
     val overlayRunning: StateFlow<Boolean> = FloatingOverlayService.isOverlayRunning
+    val screenSharing: StateFlow<Boolean> = ScreenShareService.isSharing
     val voiceAmplitude: StateFlow<Float> = combine(
         geminiLiveClient.rmsLevel,
         directAudioRecorder.rmsLevel,
@@ -453,6 +456,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             }.collect { (overlayOn, listening, speaking) ->
                 if (overlayOn) {
                     FloatingOverlayService.updateState(isListening = listening, isSpeaking = speaking)
+                }
+            }
+        }
+        viewModelScope.launch {
+            ScreenShareService.isSharing.collect { sharing ->
+                if (!sharing) {
+                    screenShareStreamJob?.cancel()
+                    screenShareStreamJob = null
                 }
             }
         }
@@ -897,8 +908,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         appInForeground = false
         val s = settings.value
         val overlayActive = FloatingOverlayService.isOverlayRunning.value
-        // STRICT RULE: Background mic/listening ONLY runs when Floating Bubble Overlay is enabled!
-        if (!overlayActive) {
+        val screenShareActive = ScreenShareService.isSharing.value
+        // Background mic/listening runs ONLY when Floating Bubble Overlay OR active Screen Share is enabled!
+        if (!overlayActive && !screenShareActive) {
             listenRetryJob?.cancel()
             listenRetryJob = null
             stopAllSpeech()
@@ -916,7 +928,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val keepLiveRunning = hasVerifiedGeminiKey() && _handsFreeActive.value &&
             (geminiLiveClient.isActive.value || !liveSessionFallbackActive)
         if (keepLiveRunning) {
-            if (!ForegroundAssistantService.isServiceRunning.value) {
+            if (overlayActive && !ForegroundAssistantService.isServiceRunning.value) {
                 ForegroundAssistantService.start(
                     context = appContext,
                     assistantName = s.assistantName,
@@ -1138,9 +1150,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         listenRetryJob = viewModelScope.launch {
             delay(delayMs)
             val shouldContinue = (_handsFreeActive.value || sessionContinuousActive) && hasVerifiedGeminiKey()
-            val canRunInBg = !liveSessionFallbackActive &&
-                FloatingOverlayService.isOverlayRunning.value &&
-                ForegroundAssistantService.isServiceRunning.value
+            val canRunInBg = !liveSessionFallbackActive && (
+                (FloatingOverlayService.isOverlayRunning.value && ForegroundAssistantService.isServiceRunning.value) ||
+                    ScreenShareService.isSharing.value
+                )
             if (shouldContinue && (appInForeground || canRunInBg) &&
                 _phase.value != AssistantPhase.THINKING &&
                 _phase.value != AssistantPhase.EXECUTING &&
@@ -1162,9 +1175,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
             return
         }
-        val canRunLiveInBg = !liveSessionFallbackActive &&
-            FloatingOverlayService.isOverlayRunning.value &&
-            ForegroundAssistantService.isServiceRunning.value
+        val canRunLiveInBg = !liveSessionFallbackActive && (
+            (FloatingOverlayService.isOverlayRunning.value && ForegroundAssistantService.isServiceRunning.value) ||
+                ScreenShareService.isSharing.value
+            )
         if (!appInForeground && !canRunLiveInBg) {
             if (FloatingOverlayService.isOverlayRunning.value) {
                 ForegroundAssistantService.setPaused(false)
@@ -1211,6 +1225,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             append("call_phone, open_dialer, find_contact, prepare_whatsapp, prepare_sms, prepare_email, share_text, search_google, search_youtube, open_website, media_control, ")
             append("create_alarm, create_timer, create_calendar_event, open_calculator, get_battery_status, save_note, save_memory, smart_routine. ")
             append("For installing any APK downloaded from a browser or storage: call open_downloads or install_apk immediately and tell the user to tap Confirm Install. ")
+            append("When live screen sharing is active, you continuously receive live screenshots of the user's phone screen—answer questions accurately from what you see on screen and immediately call phone-control/accessibility tools (screen_tap, screen_tap_xy, screen_scroll, screen_swipe, screen_type, press_enter_or_send, system_nav, open_app, open_settings) to control it. ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
                 append(s.customInstructions.take(240))
@@ -2212,6 +2227,44 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         toggleOverlayBubble(enable)
     }
 
+    fun startScreenShare(resultCode: Int, data: Intent) {
+        if (!requireGeminiApiKey()) return
+        if (!permissionManager.hasMicrophone()) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
+            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
+        }
+        ScreenShareService.start(appContext, resultCode, data)
+        screenShareStreamJob?.cancel()
+        screenShareStreamJob = viewModelScope.launch(Dispatchers.IO) {
+            // Allow foreground service a brief moment to start and grab its first frame
+            var waitedMs = 0L
+            while (!ScreenShareService.isSharing.value && waitedMs < 3000L) {
+                delay(100L)
+                waitedMs += 100L
+            }
+            while (ScreenShareService.isSharing.value) {
+                val frame = ScreenShareService.latestFrameJpeg.value
+                if (frame != null && frame.isNotEmpty() && geminiLiveClient.isActive.value) {
+                    geminiLiveClient.sendVideoFrame(frame)
+                }
+                delay(1500L)
+            }
+        }
+        if (!_handsFreeActive.value && permissionManager.hasMicrophone()) {
+            startHandsFreeSession()
+        }
+        _systemEvents.tryEmit(SystemEvent.ShowToast("লাইভ স্ক্রিন শেয়ার চালু! এখন মুখে বলুন, আমি স্ক্রিন দেখে সাহায্য ও কন্ট্রোল করব।"))
+    }
+
+    fun stopScreenShare() {
+        screenShareStreamJob?.cancel()
+        screenShareStreamJob = null
+        ScreenShareService.stop(appContext)
+        _systemEvents.tryEmit(SystemEvent.ShowToast("স্ক্রিন শেয়ার বন্ধ হয়েছে।"))
+    }
+
     fun runDirectQuickTool(toolName: String, params: Map<String, String> = emptyMap()) {
         viewModelScope.launch {
             val call = PlannedToolCall(toolName = toolName, parameters = params)
@@ -3023,6 +3076,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        screenShareStreamJob?.cancel()
+        ScreenShareService.stop(appContext)
         batteryReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
         stopAllSpeech()
         geminiLiveClient.release()

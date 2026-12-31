@@ -376,8 +376,9 @@ fun ChooseCharacterDialog(
     val s = LocalAppStrings.current
     val options = listOf(
         Triple(s.charMain, CharacterAvatar.MAIN_HERO, R.drawable.taspiya_home_hero),
-        Triple(s.charWave, CharacterAvatar.WAVE_PORTRAIT, R.drawable.tasfia_avatar_wave),
-        Triple(s.charChibi, CharacterAvatar.CHIBI_DOLL, R.drawable.tasfia_pose_chibi)
+        Triple(s.charGamerGirl, CharacterAvatar.GAMER_GIRL, R.drawable.tasfiya_char_gamer_girl),
+        Triple(s.charGamingLove, CharacterAvatar.GAMING_LOVE, R.drawable.tasfiya_char_gaming_love),
+        Triple(s.charGamingZone, CharacterAvatar.GAMING_ZONE, R.drawable.tasfiya_char_gaming_zone)
     )
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -396,38 +397,42 @@ fun ChooseCharacterDialog(
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ElectricCyan
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    options.forEach { (title, avatar, resId) ->
-                        val active = settings.characterAvatar == avatar
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(
-                                if (active) 2.dp else 1.dp,
-                                if (active) ElectricCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onSelectAvatar(avatar) }
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Image(
-                                    painter = painterResource(resId),
-                                    contentDescription = title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(104.dp)
-                                )
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (active) ElectricCyan else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
+                options.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { (title, avatar, resId) ->
+                            val active = settings.characterAvatar == avatar
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    if (active) 2.dp else 1.dp,
+                                    if (active) ElectricCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectAvatar(avatar) }
+                                    .testTag("choose_char_${avatar.name.lowercase()}")
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Image(
+                                        painter = painterResource(resId),
+                                        contentDescription = title,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = Alignment.TopCenter,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(126.dp)
+                                    )
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (active) ElectricCyan else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

@@ -854,6 +854,14 @@ class GeminiLiveClient {
         ws.send(payload.toString())
     }
 
+    fun sendVideoFrame(jpegBytes: ByteArray): Boolean {
+        val ws = readyWs ?: return false
+        if (!setupComplete.get() || jpegBytes.isEmpty()) return false
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val msg = """{"realtimeInput":{"mediaChunks":[{"mimeType":"image/jpeg","data":"$b64"}]}}"""
+        return runCatching { ws.send(msg) }.getOrDefault(false)
+    }
+
     fun interruptPlayback() {
         flushPlayback()
     }

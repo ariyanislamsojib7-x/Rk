@@ -134,7 +134,7 @@ fun CharacterCustomizationScreen(
     ) {
         ScreenTopHeader(
             title = "Character Studio",
-            subtitle = "8 Poses • 3 Avatars • 3 Room Scenes",
+            subtitle = "8 Poses • 4 Characters • 3 Room Scenes",
             onBack = onBack,
             testTagPrefix = "char_studio"
         )
@@ -159,52 +159,57 @@ fun CharacterCustomizationScreen(
             }
         }
 
-        // 3 Avatar Thumbnails
+        // 4 Full-Body Character Thumbnails
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Avatar Style (3 Options)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text("Character Style (4 Options)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CharacterAvatar.entries.forEach { av ->
-                    val selected = settings.characterAvatar == av
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectAvatar(av) }
-                            .testTag("avatar_option_${av.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(86.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        ) {
-                            Image(
-                                painter = painterResource(id = avatarDrawableRes(av)),
-                                contentDescription = av.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (selected) {
-                                Icon(
-                                    Icons.Rounded.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = StatusEmerald,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CharacterAvatar.entries.chunked(2).forEach { rowItems ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowItems.forEach { av ->
+                            val selected = settings.characterAvatar == av
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectAvatar(av) }
+                                    .testTag("avatar_option_${av.name.lowercase()}"),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(116.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = avatarDrawableRes(av)),
+                                        contentDescription = av.label,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = Alignment.TopCenter,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = StatusEmerald,
+                                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    av.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            av.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                            ),
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }

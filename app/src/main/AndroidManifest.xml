@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- Runtime permissions (requested explicitly in Compose when needed) -->
@@ -112,6 +113,12 @@
         <service
             android:name=".services.FloatingOverlayService"
             android:exported="false" />
+
+        <!-- Live screen-share MediaProjection service (user-authorized only) -->
+        <service
+            android:name=".services.ScreenShareService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Optional AccessibilityService (requires explicit user activation in System Settings) -->
         <service

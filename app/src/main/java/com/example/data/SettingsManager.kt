@@ -48,9 +48,10 @@ enum class CharacterBackground(val label: String, val subtitle: String) {
 }
 
 enum class CharacterAvatar(val label: String) {
-    MAIN_HERO("Full Companion"),
-    WAVE_PORTRAIT("Wave Portrait"),
-    CHIBI_DOLL("Chibi Doll")
+    MAIN_HERO("Tasfia Main"),
+    GAMER_GIRL("Gamer Girl"),
+    GAMING_LOVE("Gaming Love"),
+    GAMING_ZONE("Gaming Zone")
 }
 
 enum class VoiceProviderMode(val label: String, val subtitle: String) {

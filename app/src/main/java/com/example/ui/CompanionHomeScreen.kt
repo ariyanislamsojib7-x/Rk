@@ -13,6 +13,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,11 +42,15 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,10 +62,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,8 +81,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
@@ -111,11 +124,19 @@ fun CompanionHomeScreen(
     onOpenBuilder: () -> Unit,
     onOpenCamera: () -> Unit,
     onToggleMic: () -> Unit,
-    onSelectCity: (WeatherCityPreset) -> Unit
+    onSelectCity: (WeatherCityPreset) -> Unit,
+    screenSharing: Boolean = false,
+    onRequestStartScreenShare: () -> Unit = {},
+    onStopScreenShare: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnToggleMic by rememberUpdatedState(onToggleMic)
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showCityDialog by remember { mutableStateOf(false) }
+    var showScreenShareDialog by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -145,7 +166,7 @@ fun CompanionHomeScreen(
     val infinite = rememberInfiniteTransition(label = "taspiya_home_anim")
     val micPulse by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = if (handsFreeActive || phase == AssistantPhase.LISTENING || phase == AssistantPhase.SPEAKING) 1.09f else 1.02f,
+        targetValue = if (handsFreeActive || phase == AssistantPhase.LISTENING || phase == AssistantPhase.SPEAKING) 1.05f else 1.015f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = if (handsFreeActive) 700 else 1900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -305,21 +326,20 @@ fun CompanionHomeScreen(
                     }
                 }
 
-                if (!handsFreeActive) {
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        text = s.homeSubtitleIdle,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = GreatVibesFamily,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Normal,
-                            shadow = crispShadow
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                // Keep subtitle ALWAYS mounted so the character stage never jumps up on mic tap!
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = s.homeSubtitleIdle,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = GreatVibesFamily,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Normal,
+                        shadow = crispShadow
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Middle Slot: Sharp animated 8-pose character (head directly below subtitle, white sneakers cleanly above mic!)
@@ -340,6 +360,40 @@ fun CompanionHomeScreen(
                     showMoodChip = true,
                     onCharacterTap = onOpenBuilder
                 )
+
+                if (screenSharing) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF0A1736).copy(alpha = 0.86f),
+                        border = BorderStroke(1.2.dp, Color(0xFF38BDF8)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp, top = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onStopScreenShare)
+                            .testTag("home_live_screen_stop_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                            )
+                            Text(
+                                text = "LIVE SCREEN • বন্ধ করুন",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 // Light feather shadow right above her head (directly under "Your Voice, My World")
                 Box(
@@ -510,29 +564,76 @@ fun CompanionHomeScreen(
 
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
+                            .size(86.dp)
                             .scale(micPulse)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        activeAccent.copy(alpha = if (handsFreeActive) 0.56f else 0.34f),
-                                        Color(0xFF0A1736).copy(alpha = 0.88f),
-                                        Color(0xFF060B1D).copy(alpha = 0.92f)
-                                    )
-                                )
-                            )
-                            .border(2.2.dp, activeAccent, CircleShape)
-                            .clickable(onClick = onToggleMic)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var triggeredLongPress = false
+                                    holdProgress = 0f
+                                    val timerJob = coroutineScope.launch {
+                                        val holdDurationMs = 2000L
+                                        val stepMs = 25L
+                                        var elapsed = 0L
+                                        while (elapsed < holdDurationMs) {
+                                            delay(stepMs)
+                                            elapsed += stepMs
+                                            holdProgress = (elapsed.toFloat() / holdDurationMs.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                        triggeredLongPress = true
+                                        holdProgress = 0f
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showScreenShareDialog = true
+                                    }
+                                    val up = waitForUpOrCancellation()
+                                    timerJob.cancel()
+                                    holdProgress = 0f
+                                    if (!triggeredLongPress && up != null) {
+                                        currentOnToggleMic()
+                                    }
+                                }
+                            }
                             .testTag("home_mic_orb_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = if (handsFreeActive) "Stop hands-free listening" else "Tap to speak",
-                            tint = Color.White,
-                            modifier = Modifier.size(35.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(82.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            activeAccent.copy(alpha = if (handsFreeActive) 0.56f else 0.34f),
+                                            Color(0xFF0A1736).copy(alpha = 0.88f),
+                                            Color(0xFF060B1D).copy(alpha = 0.92f)
+                                        )
+                                    )
+                                )
+                                .border(2.2.dp, activeAccent, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (screenSharing) Icons.Rounded.ScreenShare else Icons.Rounded.Mic,
+                                contentDescription = if (handsFreeActive) "Stop listening (hold 2s for screen share)" else "Tap to speak (hold 2s for screen share)",
+                                tint = Color.White,
+                                modifier = Modifier.size(35.dp)
+                            )
+                        }
+
+                        if (holdProgress > 0f) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val strokePx = 4.dp.toPx()
+                                drawArc(
+                                    color = Color(0xFF38BDF8),
+                                    startAngle = -90f,
+                                    sweepAngle = holdProgress * 360f,
+                                    useCenter = false,
+                                    topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                    size = Size(size.width - strokePx, size.height - strokePx),
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
                     }
 
                     Surface(
@@ -584,6 +685,87 @@ fun CompanionHomeScreen(
             onDismiss = { showCityDialog = false }
         )
     }
+
+    if (showScreenShareDialog) {
+        ScreenShareOptionsDialog(
+            screenSharing = screenSharing,
+            onStartScreenShare = {
+                showScreenShareDialog = false
+                onRequestStartScreenShare()
+            },
+            onStopScreenShare = {
+                showScreenShareDialog = false
+                onStopScreenShare()
+            },
+            onDismiss = { showScreenShareDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ScreenShareOptionsDialog(
+    screenSharing: Boolean,
+    onStartScreenShare: () -> Unit,
+    onStopScreenShare: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141132),
+        icon = {
+            Icon(
+                imageVector = if (screenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                contentDescription = null,
+                tint = if (screenSharing) Color(0xFFF87171) else Color(0xFF38BDF8),
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (screenSharing) "লাইভ স্ক্রিন শেয়ার চালু আছে" else "স্ক্রিন শেয়ার অপশন",
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Text(
+                text = if (screenSharing) {
+                    "Tasfiya Ai এখন আপনার ফোনের স্ক্রিন লাইভ দেখতে পাচ্ছে এবং আপনার কথা অনুযায়ী উত্তর ও কন্ট্রোল করতে পারবে। আপনি কি স্ক্রিন শেয়ার বন্ধ করতে চান?"
+                } else {
+                    "স্ক্রিন শেয়ার চালু করলে Tasfiya Ai আপনার স্ক্রিনে কী হচ্ছে তা লাইভ দেখতে পারবে, প্রশ্ন করলে সাথে সাথে উত্তর দেবে এবং আপনার কথা অনুযায়ী স্ক্রিন নিয়ন্ত্রণ করতে পারবে।"
+                },
+                color = Color.White.copy(alpha = 0.88f),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = if (screenSharing) onStopScreenShare else onStartScreenShare,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (screenSharing) Color(0xFFDC2626) else Color(0xFF2563EB),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("screen_share_dialog_action_btn")
+            ) {
+                Text(
+                    text = if (screenSharing) "স্ক্রিন শেয়ার বন্ধ করুন" else "স্ক্রিন শেয়ার চালু করুন",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("screen_share_dialog_cancel_btn")
+            ) {
+                Text("বাতিল", color = Color.White.copy(alpha = 0.8f))
+            }
+        }
+    )
 }
 
 @Composable

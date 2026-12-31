@@ -124,8 +124,9 @@ data class AppStrings(
     val chooseCharacterTitle: String,
     val roomBackground: String,
     val charMain: String,
-    val charWave: String,
-    val charChibi: String,
+    val charGamerGirl: String,
+    val charGamingLove: String,
+    val charGamingZone: String,
 
     // Voice Pack Screen
     val voicePackTitle: String,
@@ -400,8 +401,9 @@ val EnglishStrings = AppStrings(
     chooseCharacterTitle = "Choose your character",
     roomBackground = "Room Background",
     charMain = "Tasfia Main",
-    charWave = "Wave Portrait",
-    charChibi = "Chibi Doll",
+    charGamerGirl = "Gamer Girl",
+    charGamingLove = "Gaming Love",
+    charGamingZone = "Gaming Zone",
 
     voicePackTitle = "Voice Pack",
     voicePackSubtitle = "Choose Tasfia's live voice, pitch & engine",
@@ -665,8 +667,9 @@ val BengaliStrings = AppStrings(
     chooseCharacterTitle = "আপনার ক্যারেক্টার বাছাই করুন",
     roomBackground = "রুমের ব্যাকগ্রাউন্ড",
     charMain = "তাসফিয়া মেইন",
-    charWave = "ওয়েভ পোর্ট্রেট",
-    charChibi = "চিবি ডল",
+    charGamerGirl = "গেমার গার্ল",
+    charGamingLove = "গেমিং লাভ",
+    charGamingZone = "গেমিং জোন",
 
     voicePackTitle = "ভয়েস প্যাক",
     voicePackSubtitle = "তাসফিয়ার লাইভ মেয়ে কণ্ঠ, পিচ ও ইঞ্জিন বাছাই করুন",

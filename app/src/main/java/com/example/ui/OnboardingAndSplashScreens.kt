@@ -125,9 +125,9 @@ fun OnboardingScreen(
             "Your friendly animated female companion supporting Bengali, English, and Hindi voice & chat."
         ),
         Triple(
-            R.drawable.tasfia_pose_chibi,
-            "8-Pose Living Character",
-            "Customize poses, 3 room scenes, avatars, animation speed, size, opacity, and Dark/Light themes."
+            R.drawable.tasfiya_char_gamer_girl,
+            "4 Realistic Blinking Characters",
+            "Choose from 4 matching full-body companions with natural eye blinking, gentle butterflies, and 3 room scenes."
         ),
         Triple(
             R.drawable.taspiya_home_hero,

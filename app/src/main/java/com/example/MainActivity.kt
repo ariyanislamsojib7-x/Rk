@@ -1,7 +1,10 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -223,6 +226,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val activeNotifications by jarvisCore.activeNotifications.collectAsStateWithLifecycle()
     val foregroundServiceRunning by jarvisCore.foregroundServiceRunning.collectAsStateWithLifecycle()
     val overlayRunning by jarvisCore.overlayRunning.collectAsStateWithLifecycle()
+    val screenSharing by jarvisCore.screenSharing.collectAsStateWithLifecycle()
     val bengaliVoiceAvailable by jarvisCore.bengaliVoiceAvailable.collectAsStateWithLifecycle()
     val availableVoices by jarvisCore.availableVoices.collectAsStateWithLifecycle()
     val activeVoiceLabel by jarvisCore.activeVoiceLabel.collectAsStateWithLifecycle()
@@ -273,6 +277,17 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
         jarvisCore.refreshSystemSnapshot()
         if (!granted) {
             Toast.makeText(context, "Permission denied. You can enable it anytime in Permissions.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            jarvisCore.startScreenShare(result.resultCode, data)
+        } else {
+            Toast.makeText(context, "স্ক্রিন শেয়ার বাতিল করা হয়েছে।", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -452,7 +467,19 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onOpenBuilder = { currentScreen = TaspiyaScreen.FEATURE_HUB },
                     onOpenCamera = openCameraVision,
                     onToggleMic = { jarvisCore.toggleHandsFreeOrb() },
-                    onSelectCity = { preset -> jarvisCore.selectWeatherCity(preset) }
+                    onSelectCity = { preset -> jarvisCore.selectWeatherCity(preset) },
+                    screenSharing = screenSharing,
+                    onRequestStartScreenShare = {
+                        if (jarvisCore.requireGeminiApiKey()) {
+                            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                            if (mgr != null) {
+                                screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                            } else {
+                                Toast.makeText(context, "এই ডিভাইসে স্ক্রিন শেয়ার সাপোর্ট নেই।", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onStopScreenShare = { jarvisCore.stopScreenShare() }
                 )
 
                 TaspiyaScreen.FEATURE_HUB -> FeatureDirectoryScreen(
