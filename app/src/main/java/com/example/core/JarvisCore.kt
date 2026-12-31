@@ -543,11 +543,16 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         owner: String = settings.value.ownerName,
         who: String = "কেউ একজন"
     ) {
+        val isCallTemplate = template.contains("{who}")
         val livePercent = (level ?: readLiveBatteryPercent()).coerceIn(0, 100)
-        val cleanTemplate = sanitizeBatteryTemplate(
-            template,
-            "ব্যাটারি এখন {level} শতাংশ।"
-        )
+        val cleanTemplate = if (isCallTemplate) {
+            template.trim().ifEmpty { "{call}, {who} আপনাকে কল করছেন। রিসিভ করব, নাকি কেটে দেব?" }
+        } else {
+            sanitizeBatteryTemplate(
+                template,
+                "ব্যাটারি এখন {level} শতাংশ।"
+            )
+        }
         val spoken = cleanTemplate
             .replace("{level}", livePercent.toString())
             .replace("{call}", owner.ifBlank { "বস" })
@@ -970,6 +975,18 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             "ok ${s.assistantName.trim()}",
             "hi ${s.assistantName.trim()}",
             s.assistantName.trim(),
+            "hey tasfiya",
+            "ok tasfiya",
+            "hi tasfiya",
+            "tasfiya",
+            "hey tasfia",
+            "ok tasfia",
+            "hi tasfia",
+            "tasfia",
+            "হেই তাসফিয়া",
+            "হেই তাসফিয়া",
+            "তাসফিয়া",
+            "তাসফিয়া",
             "hey jarvis",
             "ok jarvis",
             "hi jarvis",
@@ -1172,13 +1189,19 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
         val sysPrompt = buildString {
             append("You are ${s.assistantName} (Tasfiya Ai), ${s.ownerName}'s loyal female AI voice assistant. ")
-            append("Speak ONLY in a warm natural female voice. $langInstruction ")
-            append("CRITICAL: Start speaking your answer INSTANTLY in 1 short crisp sentence—zero delay, zero filler. If the user interrupts you while speaking, stop immediately and answer the NEW message right away. ")
-            append("For normal conversation/questions, answer directly in voice WITHOUT calling any tool. ")
-            append("Call a tool ONLY when asked to control the phone (Settings, quick_settings_toggle, screen_toggle_switch, read_screen_text, apps, Play Store, flashlight/volume/brightness/ringer/auto-rotate, tap/scroll/type/enter, screenshot, lock, Downloads/APK, calls, WhatsApp/SMS/email, YouTube/Google, alarms/timers, battery). ")
+            append("Listen completely to everything the user says without cutting off short or long sentences, and speak ONLY in a warm natural female voice. $langInstruction ")
+            append("CRITICAL SPEED: Start speaking your answer INSTANTLY in 1 short crisp sentence—zero delay, zero filler. If the user interrupts you while speaking, stop immediately and answer the NEW message right away. ")
+            append("For normal conversation or general questions, answer directly in voice WITHOUT calling any tool. ")
+            append("For ANY phone-control request, call the matching tool IMMEDIATELY—do not just describe it: ")
+            append("open_settings (sections: main, wifi, bluetooth, display, sound, battery, storage, apps, notifications, location, security, privacy, vpn, about, developer, unknown_apps, accessibility, data, hotspot), ")
+            append("open_app, go_home, open_camera, open_gallery, pick_photo, search_play_store, toggle_flashlight, set_volume, set_brightness, set_ringer_mode, set_auto_rotate, ")
+            append("quick_settings_toggle, screen_toggle_switch, inspect_screen, read_screen_text, screen_tap, screen_tap_xy, screen_long_press, screen_scroll, screen_swipe, screen_type, press_enter_or_send, system_nav, take_screenshot, lock_screen, ")
+            append("call_phone, open_dialer, find_contact, prepare_whatsapp, prepare_sms, prepare_email, share_text, search_google, search_youtube, open_website, media_control, ")
+            append("create_alarm, create_timer, create_calendar_event, open_calculator, get_battery_status, save_note, save_memory, smart_routine. ")
+            append("For installing any APK downloaded from a browser or storage: call open_downloads or install_apk immediately and tell the user to tap Confirm Install. ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
-                append(s.customInstructions.take(200))
+                append(s.customInstructions.take(240))
             }
         }
         val femaleVoice = com.example.data.sanitizeFemaleGeminiVoice(

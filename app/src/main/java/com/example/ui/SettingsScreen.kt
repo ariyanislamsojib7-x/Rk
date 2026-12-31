@@ -339,8 +339,8 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 ToggleRow(
-                    title = "Background Wake-Word Listening",
-                    subtitle = "Shows a persistent microphone notification while active. Never records secretly.",
+                    title = "Floating Bubble Overlay (Background Mode)",
+                    subtitle = "Background listening runs ONLY while the floating bubble is ON, with a persistent notification.",
                     checked = foregroundServiceRunning,
                     onCheckedChange = onToggleForegroundService
                 )

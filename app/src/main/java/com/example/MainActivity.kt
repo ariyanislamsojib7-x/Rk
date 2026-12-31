@@ -937,7 +937,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     sections = listOf(
                         "Application Identity" to "Tasfiya Ai — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
                         "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
-                        "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified (${settings.geminiModelId})" else "Not Verified"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
+                        "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified (${settings.geminiModelId})" else "Not Verified"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nFloating Bubble Overlay: ${if (overlayRunning) "Active (Background ON)" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
                     ),
                     onBack = { currentScreen = TaspiyaScreen.SETTINGS_HUB }
                 )

@@ -143,9 +143,6 @@ class GeminiLiveClient {
     private var cachedWorkingModel: String = ""
 
     @Volatile
-    private var cachedWorkingIncludeTools: Boolean = true
-
-    @Volatile
     private var cachedWorkingIncludeVadPadding: Boolean = true
 
     @Volatile
@@ -203,7 +200,6 @@ class GeminiLiveClient {
             } else {
                 models
             }
-            val useTools = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeTools else true
             val usePad = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeVadPadding else true
             val useThink0 = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeThinkingZero else true
             connectToLiveModel(
@@ -213,7 +209,7 @@ class GeminiLiveClient {
                 safeVoice,
                 systemInstruction,
                 toolsJson,
-                includeTools = useTools,
+                includeTools = true,
                 includeVadPadding = usePad,
                 includeThinkingZero = useThink0
             )
@@ -355,7 +351,6 @@ class GeminiLiveClient {
                         didCompleteSetup = true
                         cachedLiveKey = apiKey
                         cachedWorkingModel = modelId
-                        cachedWorkingIncludeTools = includeTools
                         cachedWorkingIncludeVadPadding = includeVadPadding
                         cachedWorkingIncludeThinkingZero = includeThinkingZero
                         setupComplete.set(true)
@@ -371,7 +366,6 @@ class GeminiLiveClient {
                         didCompleteSetup = true
                         cachedLiveKey = apiKey
                         cachedWorkingModel = modelId
-                        cachedWorkingIncludeTools = includeTools
                         cachedWorkingIncludeVadPadding = includeVadPadding
                         cachedWorkingIncludeThinkingZero = includeThinkingZero
                         setupComplete.set(true)
