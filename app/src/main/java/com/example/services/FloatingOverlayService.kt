@@ -148,17 +148,26 @@ class FloatingOverlayService : Service() {
         }
 
         val iconView = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher_round)
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.tasfiya_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.parseColor("#010100"))
+        }
+        val innerFrame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
+                setColor(Color.parseColor("#010100"))
             }
             clipToOutline = true
         }
-        bubble.addView(
+        innerFrame.addView(
             iconView,
-            FrameLayout.LayoutParams(dp(46), dp(46)).apply {
+            FrameLayout.LayoutParams(dp(38), dp(38)).apply {
+                gravity = Gravity.CENTER
+            }
+        )
+        bubble.addView(
+            innerFrame,
+            FrameLayout.LayoutParams(dp(50), dp(50)).apply {
                 gravity = Gravity.CENTER
             }
         )

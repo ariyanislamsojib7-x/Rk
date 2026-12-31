@@ -398,6 +398,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         refreshWeather()
         registerBatteryWatcher()
         viewModelScope.launch {
+            settings.collect { s ->
+                if (s.customGeminiKey.isNotBlank() && s.geminiKeyVerified) {
+                    geminiLiveClient.preWarm(s.customGeminiKey)
+                }
+            }
+        }
+        viewModelScope.launch {
             ForegroundAssistantService.wakeTriggers.collect { heard ->
                 handleBackgroundWakeUtterance(heard)
             }
@@ -1022,7 +1029,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _activeStatusLine.value = ""
         }
         if (_handsFreeActive.value && appInForeground && hasVerifiedGeminiKey()) {
-            scheduleNextListen(60L)
+            scheduleNextListen(20L)
         }
     }
 
@@ -1074,14 +1081,19 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
             }
             ForegroundAssistantService.setPaused(true)
-            viewModelScope.launch {
-                var waitedMs = 0L
-                while (!ForegroundAssistantService.isServiceRunning.value && waitedMs < 450L) {
-                    delay(25L)
-                    waitedMs += 25L
-                }
-                if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
-                    listenNextTurn()
+            if (appInForeground) {
+                // Start Gemini Live immediately in foreground with 0ms wait!
+                listenNextTurn()
+            } else {
+                viewModelScope.launch {
+                    var waitedMs = 0L
+                    while (!ForegroundAssistantService.isServiceRunning.value && waitedMs < 180L) {
+                        delay(20L)
+                        waitedMs += 20L
+                    }
+                    if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
+                        listenNextTurn()
+                    }
                 }
             }
         } else if (appInForeground) {
@@ -1365,7 +1377,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
-                            scheduleNextListen(60L)
+                            scheduleNextListen(20L)
                         } else {
                             _phase.value = AssistantPhase.IDLE
                         }
@@ -1442,9 +1454,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 580L,
+            silenceTimeoutMs = 300L,
             maxDurationMs = 45_000L,
-            noSpeechTimeoutMs = 12_000L,
+            noSpeechTimeoutMs = 10_000L,
             onWavReady = { wavBytes ->
                 viewModelScope.launch {
                     submitAudioCommand(wavBytes)
@@ -2486,6 +2498,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _activeStatusLine.value = "Connected • ${result.activeModelId}"
             _apiTestStatus.value = "✓ Connected! Auto-selected: ${result.activeModelId} (${result.availableModels.size} models detected)."
             _apiTestError.value = null
+            geminiLiveClient.preWarm(clean)
         } else {
             stopHandsFreeSession(stopOverlay = true)
             settingsManager.clearGeminiVerification(clearKey = true)

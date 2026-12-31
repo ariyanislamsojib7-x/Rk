@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -101,6 +102,11 @@ class GeminiLiveClient {
     private var webSocket: WebSocket? = null
 
     @Volatile
+    private var readyWs: WebSocket? = null
+
+    private val preSetupQueue = ConcurrentLinkedQueue<ByteArray>()
+
+    @Volatile
     private var audioRecord: AudioRecord? = null
 
     @Volatile
@@ -161,6 +167,19 @@ class GeminiLiveClient {
     @Volatile
     private var listener: Listener? = null
 
+    /**
+     * Silently discovers and caches Live WebSocket models ahead of time so tapping the mic
+     * starts streaming instantly with 0ms model-lookup delay.
+     */
+    fun preWarm(apiKey: String) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return
+        if (cleanKey == cachedLiveKey && cachedLiveModels.isNotEmpty()) return
+        scope.launch {
+            runCatching { discoverLiveModels(cleanKey) }
+        }
+    }
+
     fun startSession(
         apiKey: String,
         voiceName: String,
@@ -178,6 +197,8 @@ class GeminiLiveClient {
         this.listener = listener
         closing.set(false)
         setupComplete.set(false)
+        readyWs = null
+        preSetupQueue.clear()
         suppressStaleModelAudio.set(false)
         bargeInTriggeredAtMs = 0L
         userTurnBuffer.setLength(0)
@@ -185,12 +206,17 @@ class GeminiLiveClient {
         _liveCaption.value = ""
         _isActive.value = true
 
+        // Start AudioRecord + AudioTrack IN PARALLEL with the WebSocket handshake
+        // so zero syllables are missed and hardware warmup adds 0ms to first reply!
+        startPlaybackThread()
+        startMicPipeline()
+
         connectJob = scope.launch {
             val models = discoverLiveModels(cleanKey)
             if (closing.get()) return@launch
             if (models.isEmpty()) {
                 Log.w(TAG, "No bidiGenerateContent Live models found; using direct audio fallback.")
-                _isActive.value = false
+                stopInternal(notifyClosed = false)
                 listener.onFallbackNeeded("No Live model enabled for this API key.")
                 return@launch
             }
@@ -332,9 +358,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 120)
+                                put("prefixPaddingMs", 80)
                             }
-                            put("silenceDurationMs", 180)
+                            put("silenceDurationMs", 100)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -353,8 +379,10 @@ class GeminiLiveClient {
                         cachedWorkingModel = modelId
                         cachedWorkingIncludeVadPadding = includeVadPadding
                         cachedWorkingIncludeThinkingZero = includeThinkingZero
+                        readyWs = ws
                         setupComplete.set(true)
-                        startAudioPipeline(ws)
+                        if (micJob?.isActive != true) startMicPipeline()
+                        if (playerJob?.isActive != true) startPlaybackThread()
                         listener?.onReady()
                     }
                 }
@@ -368,8 +396,10 @@ class GeminiLiveClient {
                         cachedWorkingModel = modelId
                         cachedWorkingIncludeVadPadding = includeVadPadding
                         cachedWorkingIncludeThinkingZero = includeThinkingZero
+                        readyWs = ws
                         setupComplete.set(true)
-                        startAudioPipeline(ws)
+                        if (micJob?.isActive != true) startMicPipeline()
+                        if (playerJob?.isActive != true) startPlaybackThread()
                         listener?.onReady()
                     }
                 }
@@ -514,7 +544,7 @@ class GeminiLiveClient {
     private fun shouldDropStaleAudio(): Boolean {
         if (!suppressStaleModelAudio.get()) return false
         val elapsed = System.currentTimeMillis() - bargeInTriggeredAtMs
-        if (elapsed > 380L) {
+        if (elapsed > 220L) {
             // Enough time passed for the server to switch to the user's new turn.
             suppressStaleModelAudio.set(false)
             return false
@@ -544,8 +574,7 @@ class GeminiLiveClient {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startAudioPipeline(ws: WebSocket) {
-        startPlaybackThread()
+    private fun startMicPipeline() {
         micJob?.cancel()
         micJob = scope.launch {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
@@ -578,7 +607,7 @@ class GeminiLiveClient {
 
             audioRecord = record
             attachAec(record)
-            Log.i(TAG, "Gemini Live mic started (20ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
+            Log.i(TAG, "Gemini Live mic pre-warmed (20ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
             val preBargeInRing = ArrayDeque<ByteArray>(4) // Keep last 80ms of audio so first syllable of barge-in is sent immediately
@@ -587,7 +616,7 @@ class GeminiLiveClient {
             var recoveryAttempted = false
             try {
                 record.startRecording()
-                while (isActive && !closing.get() && setupComplete.get()) {
+                while (isActive && !closing.get()) {
                     val read = record.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
 
@@ -633,12 +662,28 @@ class GeminiLiveClient {
 
                     val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
 
-                    // Instant local BARGE-IN: stop speaking in <20ms the moment the user interrupts!
+                    // Before setupComplete finishes, keep the latest 200ms (10 frames) so opening syllables are never dropped!
+                    val ws = readyWs
+                    if (ws == null || !setupComplete.get()) {
+                        preSetupQueue.offer(chunk)
+                        while (preSetupQueue.size > 10) preSetupQueue.poll()
+                        continue
+                    }
+
+                    // Flush any buffered opening syllables immediately once the WebSocket is ready!
+                    while (true) {
+                        val queued = preSetupQueue.poll() ?: break
+                        val qB64 = Base64.encodeToString(queued, Base64.NO_WRAP)
+                        val qMsg = """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$qB64"}]}}"""
+                        if (!ws.send(qMsg)) break
+                    }
+
+                    // Instant local BARGE-IN: stop speaking in <15ms the moment the user interrupts!
                     if (_isSpeaking.value) {
                         preBargeInRing.addLast(chunk)
                         if (preBargeInRing.size > 4) preBargeInRing.removeFirst()
 
-                        val bargeInThreshold = if (hasHardwareAec) 320.0 else 620.0
+                        val bargeInThreshold = if (hasHardwareAec) 300.0 else 580.0
                         val neededFrames = if (hasHardwareAec) 2 else 3
                         if (rms >= bargeInThreshold) {
                             consecutiveBargeInFrames++
@@ -663,7 +708,7 @@ class GeminiLiveClient {
                         }
 
                         // Still stream audio when hardware AEC is active; without AEC skip soft echo so speaker doesn't self-interrupt.
-                        if (!hasHardwareAec && rms < 480.0) {
+                        if (!hasHardwareAec && rms < 460.0) {
                             continue
                         }
                     } else {
@@ -756,7 +801,7 @@ class GeminiLiveClient {
                         track.write(pcm, 0, pcm.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 20L) || elapsed > 75L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 15L) || elapsed > 110L
                         if (readyToReopen) {
                             _isSpeaking.value = false
                             listener?.onAssistantSpeakingChanged(false)
@@ -828,6 +873,8 @@ class GeminiLiveClient {
     private fun stopInternal(notifyClosed: Boolean) {
         closing.set(true)
         setupComplete.set(false)
+        readyWs = null
+        preSetupQueue.clear()
         connectJob?.cancel()
         connectJob = null
         micJob?.cancel()

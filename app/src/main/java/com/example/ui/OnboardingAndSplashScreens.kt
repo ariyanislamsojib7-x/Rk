@@ -89,12 +89,14 @@ fun SplashScreen(onFinished: () -> Unit) {
             Image(
                 painter = painterResource(id = R.drawable.tasfiya_logo),
                 contentDescription = "Tasfiya Ai logo",
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .size(164.dp)
+                    .size(180.dp)
                     .scale(pulse)
                     .clip(RoundedCornerShape(36.dp))
+                    .background(Color(0xFF010100))
                     .border(2.5.dp, Color(0xFFA855F7), RoundedCornerShape(36.dp))
+                    .padding(4.dp)
             )
             Text(
                 text = "Tasfiya Ai",
@@ -156,11 +158,13 @@ fun OnboardingScreen(
             Image(
                 painter = painterResource(id = imgRes),
                 contentDescription = title,
-                contentScale = ContentScale.Crop,
+                contentScale = if (step == 0) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier
-                    .size(210.dp)
+                    .size(216.dp)
                     .clip(RoundedCornerShape(32.dp))
+                    .background(Color(0xFF010100))
                     .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), RoundedCornerShape(32.dp))
+                    .padding(if (step == 0) 4.dp else 0.dp)
             )
             Text(
                 title,
