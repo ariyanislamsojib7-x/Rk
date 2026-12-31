@@ -118,6 +118,7 @@ data class AssistantSettings(
     val voiceProvider: VoiceProviderMode = VoiceProviderMode.GEMINI_VOICE,
     val listeningMode: ListeningMode = ListeningMode.CONTINUOUS,
     val backgroundListeningEnabled: Boolean = false,
+    val overlayBubbleEnabled: Boolean = false,
     val autoSpeakResponses: Boolean = true,
     val confirmSensitiveActions: Boolean = true,
     val personalityNote: String = "Sweet, intelligent, loyal, respectful personal AI companion who helps with Bengali & English voice control, coding, projects, and Termux automation.",
@@ -213,6 +214,7 @@ class SettingsManager(private val context: Context) {
         val VOICE_STYLE = stringPreferencesKey("voice_style")
         val LISTENING_MODE = stringPreferencesKey("listening_mode")
         val BG_LISTENING = booleanPreferencesKey("bg_listening_enabled")
+        val OVERLAY_BUBBLE_ENABLED = booleanPreferencesKey("overlay_bubble_enabled")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive")
         val PERSONALITY = stringPreferencesKey("personality_note")
@@ -315,6 +317,7 @@ class SettingsManager(private val context: Context) {
                 ListeningMode.valueOf(prefs[Keys.LISTENING_MODE] ?: d.listeningMode.name)
             }.getOrDefault(d.listeningMode),
             backgroundListeningEnabled = prefs[Keys.BG_LISTENING] ?: d.backgroundListeningEnabled,
+            overlayBubbleEnabled = prefs[Keys.OVERLAY_BUBBLE_ENABLED] ?: d.overlayBubbleEnabled,
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: d.autoSpeakResponses,
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: d.confirmSensitiveActions,
             personalityNote = prefs[Keys.PERSONALITY] ?: d.personalityNote,
@@ -351,10 +354,10 @@ class SettingsManager(private val context: Context) {
             batteryLowPercent = prefs[Keys.BAT_LOW_PCT] ?: d.batteryLowPercent,
             batteryFullEnabled = prefs[Keys.BAT_FULL] ?: d.batteryFullEnabled,
             batteryFullPercent = prefs[Keys.BAT_FULL_PCT] ?: d.batteryFullPercent,
-            batteryPlugTemplate = prefs[Keys.BAT_PLUG_TPL] ?: d.batteryPlugTemplate,
-            batteryUnplugTemplate = prefs[Keys.BAT_UNPLUG_TPL] ?: d.batteryUnplugTemplate,
-            batteryLowTemplate = prefs[Keys.BAT_LOW_TPL] ?: d.batteryLowTemplate,
-            batteryFullTemplate = prefs[Keys.BAT_FULL_TPL] ?: d.batteryFullTemplate,
+            batteryPlugTemplate = sanitizeBatteryTemplate(prefs[Keys.BAT_PLUG_TPL], d.batteryPlugTemplate),
+            batteryUnplugTemplate = sanitizeBatteryTemplate(prefs[Keys.BAT_UNPLUG_TPL], d.batteryUnplugTemplate),
+            batteryLowTemplate = sanitizeBatteryTemplate(prefs[Keys.BAT_LOW_TPL], d.batteryLowTemplate),
+            batteryFullTemplate = sanitizeBatteryTemplate(prefs[Keys.BAT_FULL_TPL], d.batteryFullTemplate),
             githubToken = prefs[Keys.GH_TOKEN] ?: "",
             githubUsername = prefs[Keys.GH_USER] ?: "",
             githubAvatarUrl = prefs[Keys.GH_AVATAR] ?: "",
@@ -416,6 +419,7 @@ class SettingsManager(private val context: Context) {
     suspend fun updateCustomGroqKey(key: String) = editString(Keys.CUSTOM_GROQ_KEY, key.trim())
     suspend fun setAutoFailoverProvider(enabled: Boolean) = editBool(Keys.AUTO_FAILOVER, enabled)
     suspend fun setBackgroundListeningEnabled(enabled: Boolean) = editBool(Keys.BG_LISTENING, enabled)
+    suspend fun setOverlayBubbleEnabled(enabled: Boolean) = editBool(Keys.OVERLAY_BUBBLE_ENABLED, enabled)
     suspend fun setAutoSpeakResponses(enabled: Boolean) = editBool(Keys.AUTO_SPEAK, enabled)
     suspend fun setConfirmSensitiveActions(enabled: Boolean) = editBool(Keys.CONFIRM_SENSITIVE, enabled)
     suspend fun updatePersonalityNote(note: String) = editString(Keys.PERSONALITY, note.trim().take(280))
@@ -556,4 +560,29 @@ class SettingsManager(private val context: Context) {
     private suspend fun editInt(key: Preferences.Key<Int>, value: Int) {
         context.jarvisDataStore.edit { it[key] = value }
     }
+}
+
+/**
+ * Automatically repairs corrupted legacy battery templates stored in DataStore
+ * (e.g., "{level} শ।" -> "{level} শতাংশ।" and "{level} ১০০%।" -> "{level} শতাংশ।")
+ * and guarantees live auto-detected percentage is always substituted via {level}.
+ */
+fun sanitizeBatteryTemplate(raw: String?, fallback: String): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallback
+    var fixed = trimmed
+        // Fix truncated "{level} শ" or "{level} শ।"
+        .replace(Regex("""\{level\}\s*শ(?!ত|তা)"""), "{level} শতাংশ")
+        // Fix duplicate hardcoded number/% right after {level}, e.g. "{level} ১০০%" or "{level} 100%"
+        .replace(Regex("""\{level\}\s*[0-9০-৯]{1,3}\s*(?:%|শতাংশ|percent)?"""), "{level} শতাংশ")
+        // Clean accidental duplicate শতাংশ
+        .replace(Regex("""শতাংশ\s*শতাংশ"""), "শতাংশ")
+    if (!fixed.contains("{level}")) {
+        // Strip any hardcoded static percent like "১০০%" so live battery % is always used
+        fixed = fixed.replace(Regex("""[0-9০-৯]{1,3}\s*(?:%|শতাংশ|percent)"""), "{level} শতাংশ")
+        if (!fixed.contains("{level}")) {
+            return fallback
+        }
+    }
+    return fixed
 }

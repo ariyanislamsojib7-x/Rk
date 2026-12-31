@@ -20,6 +20,7 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Optional hardware features (do not restrict Play Store compatibility) -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -101,11 +102,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Explicit foreground microphone service for user-enabled wake word listening -->
+        <!-- Explicit foreground microphone service for user-enabled overlay background listening -->
         <service
             android:name=".services.ForegroundAssistantService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Draggable floating bubble overlay (user-enabled only) -->
+        <service
+            android:name=".services.FloatingOverlayService"
+            android:exported="false" />
 
         <!-- Optional AccessibilityService (requires explicit user activation in System Settings) -->
         <service

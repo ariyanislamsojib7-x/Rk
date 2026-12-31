@@ -307,7 +307,7 @@ fun BatteryAnnouncerScreen(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Variables: {level} = %, {call} = ${settings.ownerName}",
+                        text = "Auto-detected live • {level} = ${telemetry.batteryPercent}%, {call} = ${settings.ownerName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -556,8 +556,8 @@ fun AutomationScreen(
         // Status tiles grid
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AutomationStatCard(
-                title = "Background Mic",
-                value = if (foregroundServiceRunning) "Running" else "Idle",
+                title = "Floating Bubble",
+                value = if (foregroundServiceRunning) "Active (BG)" else "Off",
                 color = if (foregroundServiceRunning) StatusEmerald else StatusAmber,
                 icon = Icons.Rounded.Bolt,
                 modifier = Modifier.weight(1f)
@@ -603,8 +603,8 @@ fun AutomationScreen(
                 testTag = "auto_master_switch"
             )
             ToggleRow(
-                title = "Keep Listening in Background",
-                subtitle = "Runs persistent foreground mic notification",
+                title = "Floating Bubble Overlay (Background Mode)",
+                subtitle = "Background listening runs ONLY while the floating bubble is ON",
                 checked = foregroundServiceRunning,
                 onCheckedChange = onToggleBgMic,
                 testTag = "auto_bg_mic_switch"

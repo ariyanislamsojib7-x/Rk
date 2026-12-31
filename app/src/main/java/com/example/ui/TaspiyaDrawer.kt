@@ -109,6 +109,8 @@ enum class TaspiyaScreen {
 fun TaspiyaDrawerContent(
     settings: AssistantSettings,
     currentScreen: TaspiyaScreen,
+    overlayRunning: Boolean = false,
+    onToggleOverlay: () -> Unit = {},
     onNavigate: (TaspiyaScreen) -> Unit,
     onOpenSelectVoice: () -> Unit = {},
     onOpenSelectModel: () -> Unit = {},
@@ -297,6 +299,15 @@ fun TaspiyaDrawerContent(
                 }
 
                 DrawerSection(s.sectionControlSecurity) {
+                    DrawerItem(
+                        icon = Icons.Rounded.AutoAwesome,
+                        badgeColor = if (overlayRunning) Color(0xFF10B981) else Color(0xFF38BDF8),
+                        label = if (overlayRunning) "Floating Bubble (ON)" else "Floating Bubble Overlay",
+                        selected = overlayRunning,
+                        tagKey = "floating_bubble_overlay"
+                    ) {
+                        onToggleOverlay()
+                    }
                     DrawerItem(Icons.Rounded.Security, Color(0xFF06B6D4), s.itemPermissions, currentScreen == TaspiyaScreen.PERMISSIONS, tagKey = "permissions") {
                         onNavigate(TaspiyaScreen.PERMISSIONS)
                     }

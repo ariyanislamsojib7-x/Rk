@@ -2,8 +2,12 @@ package com.example.core
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.BatteryManager
+import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -31,8 +35,10 @@ import com.example.data.MemoryManager
 import com.example.data.NoteEntity
 import com.example.data.ReminderEntity
 import com.example.data.SettingsManager
+import com.example.data.sanitizeBatteryTemplate
 import com.example.services.BatteryAnnouncerReceiver
 import com.example.services.BatteryEvent
+import com.example.services.FloatingOverlayService
 import com.example.services.ForegroundAssistantService
 import com.example.services.JarvisNotificationListenerService
 import com.example.services.LiveWeather
@@ -317,6 +323,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     val notificationAccessConnected: StateFlow<Boolean> = JarvisNotificationListenerService.isConnected
     val activeNotifications: StateFlow<List<NotificationDigest>> = JarvisNotificationListenerService.activeDigest
     val foregroundServiceRunning: StateFlow<Boolean> = ForegroundAssistantService.isServiceRunning
+    val overlayRunning: StateFlow<Boolean> = FloatingOverlayService.isOverlayRunning
     val voiceAmplitude: StateFlow<Float> = combine(
         geminiLiveClient.rmsLevel,
         directAudioRecorder.rmsLevel,
@@ -397,13 +404,59 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             ForegroundAssistantService.stopRequested.collect {
-                stopHandsFreeSession()
+                stopHandsFreeSession(stopOverlay = true)
             }
         }
         viewModelScope.launch {
             JarvisNotificationListenerService.incomingEvents.collect { digest ->
                 handleIncomingNotificationAnnouncement(digest)
             }
+        }
+        viewModelScope.launch {
+            FloatingOverlayService.toggleListenRequested.collect {
+                if (_handsFreeActive.value) {
+                    stopHandsFreeSession(stopOverlay = false)
+                } else {
+                    if (!requireGeminiApiKey(showDialog = false)) {
+                        _systemEvents.tryEmit(SystemEvent.ShowToast("API Key সেট করে Verify করুন"))
+                        openAppFromOverlay()
+                    } else {
+                        startHandsFreeSession()
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            FloatingOverlayService.openAppRequested.collect {
+                openAppFromOverlay()
+            }
+        }
+        viewModelScope.launch {
+            FloatingOverlayService.closeRequested.collect {
+                toggleOverlayBubble(false)
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                FloatingOverlayService.isOverlayRunning,
+                _handsFreeActive,
+                isSpeaking
+            ) { overlayOn, listening, speaking ->
+                Triple(overlayOn, listening, speaking)
+            }.collect { (overlayOn, listening, speaking) ->
+                if (overlayOn) {
+                    FloatingOverlayService.updateState(isListening = listening, isSpeaking = speaking)
+                }
+            }
+        }
+    }
+
+    private fun openAppFromOverlay() {
+        runCatching {
+            val intent = Intent(appContext, com.example.MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            appContext.startActivity(intent)
         }
     }
 
@@ -463,9 +516,40 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun speakTemplate(template: String, level: Int = _telemetry.value.batteryPercent, owner: String = settings.value.ownerName, who: String = "কেউ একজন") {
-        val spoken = template
-            .replace("{level}", level.toString())
+    private fun readLiveBatteryPercent(): Int {
+        val sticky = runCatching {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = (sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        val bm = appContext.getSystemService(BatteryManager::class.java)
+        val pct = if (level >= 0) {
+            ((level * 100) / scale).coerceIn(0, 100)
+        } else {
+            (bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: _telemetry.value.batteryPercent)
+                .coerceIn(0, 100)
+        }
+        val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        if (_telemetry.value.batteryPercent != pct || _telemetry.value.isCharging != charging) {
+            _telemetry.value = _telemetry.value.copy(batteryPercent = pct, isCharging = charging)
+        }
+        return pct
+    }
+
+    fun speakTemplate(
+        template: String,
+        level: Int? = null,
+        owner: String = settings.value.ownerName,
+        who: String = "কেউ একজন"
+    ) {
+        val livePercent = (level ?: readLiveBatteryPercent()).coerceIn(0, 100)
+        val cleanTemplate = sanitizeBatteryTemplate(
+            template,
+            "ব্যাটারি এখন {level} শতাংশ।"
+        )
+        val spoken = cleanTemplate
+            .replace("{level}", livePercent.toString())
             .replace("{call}", owner.ifBlank { "বস" })
             .replace("{who}", who)
         speakMessageAloud(spoken, "bn")
@@ -800,10 +884,26 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun onAppBackgrounded() {
         appInForeground = false
         val s = settings.value
+        val overlayActive = FloatingOverlayService.isOverlayRunning.value
+        // STRICT RULE: Background mic/listening ONLY runs when Floating Bubble Overlay is enabled!
+        if (!overlayActive) {
+            listenRetryJob?.cancel()
+            listenRetryJob = null
+            stopAllSpeech()
+            geminiLiveClient.stop()
+            directAudioRecorder.stop()
+            voiceService.stopListening()
+            ForegroundAssistantService.stop(appContext)
+            _handsFreeActive.value = false
+            sessionContinuousActive = false
+            _phase.value = AssistantPhase.IDLE
+            _activeStatusLine.value = ""
+            viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(false) }
+            return
+        }
         val keepLiveRunning = hasVerifiedGeminiKey() && _handsFreeActive.value &&
             (geminiLiveClient.isActive.value || !liveSessionFallbackActive)
         if (keepLiveRunning) {
-            // Keep Gemini Live WebSocket + microphone actively running in the background (even if POST_NOTIFICATIONS is off)!
             if (!ForegroundAssistantService.isServiceRunning.value) {
                 ForegroundAssistantService.start(
                     context = appContext,
@@ -819,7 +919,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
         listenRetryJob?.cancel()
         voiceService.stopListening()
-        if (hasVerifiedGeminiKey() && (_handsFreeActive.value || s.backgroundListeningEnabled)) {
+        if (hasVerifiedGeminiKey() && _handsFreeActive.value) {
             ForegroundAssistantService.setPaused(false)
         } else {
             ForegroundAssistantService.setPaused(true)
@@ -939,27 +1039,24 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.NEPALI -> "ne-NP"
             LanguageMode.AUTO -> "bn-BD"
         }
-        // Start microphone foreground service IMMEDIATELY from the foreground so Android 14+
-        // keeps Gemini Live streaming in background even when switching apps or turning off notifications.
-        ForegroundAssistantService.start(
-            context = appContext,
-            assistantName = s.assistantName,
-            wakeWord = s.wakeWord,
-            localeTag = localeTag,
-            handsFreeMode = true,
-            startPaused = true,
-            keepAliveOnly = true
-        )
-        viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
-            _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
-        }
-
-        if (appInForeground || ForegroundAssistantService.isServiceRunning.value) {
+        val overlayActive = FloatingOverlayService.isOverlayRunning.value
+        if (overlayActive) {
+            // Only start the background foreground microphone service when Floating Bubble Overlay is enabled.
+            ForegroundAssistantService.start(
+                context = appContext,
+                assistantName = s.assistantName,
+                wakeWord = s.wakeWord,
+                localeTag = localeTag,
+                handsFreeMode = true,
+                startPaused = true,
+                keepAliveOnly = true
+            )
+            viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(true) }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
+                _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
+            }
             ForegroundAssistantService.setPaused(true)
             viewModelScope.launch {
-                // Ensure Android 14/15 finishes promoting startForeground(MICROPHONE) BEFORE AudioRecord opens
-                // so the microphone stream is never silenced when leaving the app or switching screens!
                 var waitedMs = 0L
                 while (!ForegroundAssistantService.isServiceRunning.value && waitedMs < 450L) {
                     delay(25L)
@@ -969,10 +1066,15 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     listenNextTurn()
                 }
             }
+        } else if (appInForeground) {
+            // Foreground-only voice mode (no background mic service when Overlay Bubble is OFF).
+            ForegroundAssistantService.stop(appContext)
+            viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(false) }
+            listenNextTurn()
         }
     }
 
-    private fun stopHandsFreeSession() {
+    private fun stopHandsFreeSession(stopOverlay: Boolean = false) {
         _handsFreeActive.value = false
         sessionContinuousActive = false
         listenRetryJob?.cancel()
@@ -983,6 +1085,10 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         voiceService.stopListening()
         ForegroundAssistantService.stop(appContext)
         viewModelScope.launch { settingsManager.setBackgroundListeningEnabled(false) }
+        if (stopOverlay) {
+            FloatingOverlayService.stop(appContext)
+            viewModelScope.launch { settingsManager.setOverlayBubbleEnabled(false) }
+        }
         _phase.value = AssistantPhase.IDLE
         _activeStatusLine.value = ""
     }
@@ -1002,7 +1108,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         listenRetryJob = viewModelScope.launch {
             delay(delayMs)
             val shouldContinue = (_handsFreeActive.value || sessionContinuousActive) && hasVerifiedGeminiKey()
-            val canRunInBg = !liveSessionFallbackActive && ForegroundAssistantService.isServiceRunning.value
+            val canRunInBg = !liveSessionFallbackActive &&
+                FloatingOverlayService.isOverlayRunning.value &&
+                ForegroundAssistantService.isServiceRunning.value
             if (shouldContinue && (appInForeground || canRunInBg) &&
                 _phase.value != AssistantPhase.THINKING &&
                 _phase.value != AssistantPhase.EXECUTING &&
@@ -1024,9 +1132,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
             return
         }
-        val canRunLiveInBg = !liveSessionFallbackActive && ForegroundAssistantService.isServiceRunning.value
+        val canRunLiveInBg = !liveSessionFallbackActive &&
+            FloatingOverlayService.isOverlayRunning.value &&
+            ForegroundAssistantService.isServiceRunning.value
         if (!appInForeground && !canRunLiveInBg) {
-            ForegroundAssistantService.setPaused(false)
+            if (FloatingOverlayService.isOverlayRunning.value) {
+                ForegroundAssistantService.setPaused(false)
+            }
             return
         }
         if (geminiLiveClient.isActive.value) {
@@ -1058,15 +1170,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.AUTO -> "Understand Bengali, Banglish, English, Hindi, Arabic, and Nepali seamlessly. Respond in the exact same language the user spoke (prefer natural Bengali for Bengali/Banglish speech)."
         }
         val sysPrompt = buildString {
-            append("You are ${s.assistantName}, a warm, intelligent, loyal personal AI voice assistant talking live to ${s.ownerName}. ")
-            append("Speak ONLY in a graceful, sweet, natural human female voice. ")
-            append("$langInstruction ")
-            append("Listen completely to everything the user says, then respond IMMEDIATELY in 1 short crisp natural sentence. ")
-            append("You have FULL A-to-Z human-like phone control using your declared tools! Whenever the user asks to open Settings (any section like about, privacy, vpn, wifi, bluetooth, apps, developer, unknown_apps), toggle Wi-Fi/Bluetooth/Hotspot/Mobile Data/Airplane Mode/Dark Mode/Location (via quick_settings_toggle), flip any visible toggle switch (screen_toggle_switch), read the current screen (read_screen_text), open any app, search Play Store, control flashlight/volume/brightness/ringer/auto-rotate, scroll/swipe/tap/type on screen, press enter/send, take screenshot, lock screen, open Downloads/browser download history, install an APK, call someone, prepare WhatsApp/SMS/email, search YouTube/Google, set alarms/timers, check battery, or run routines — ALWAYS call the matching tool immediately and confirm naturally by voice. ")
-            append("For installing any APK downloaded from a browser or storage: call open_downloads or install_apk immediately and tell the user to tap Confirm Install. ")
+            append("You are ${s.assistantName}, ${s.ownerName}'s loyal female AI voice assistant. ")
+            append("Always speak in a warm natural female voice. $langInstruction ")
+            append("Reply IMMEDIATELY in 1 short crisp sentence—zero preamble. ")
+            append("Use your declared tools immediately for ALL phone control: Settings sub-screens, quick_settings_toggle (Wi-Fi/Bluetooth/Hotspot/Data/Airplane/Dark Mode/Location), screen_toggle_switch, read_screen_text, apps, Play Store, flashlight/volume/brightness/ringer/auto-rotate, tap/scroll/type/enter, screenshot, lock, Downloads/APK install, calls, WhatsApp/SMS/email, YouTube/Google, alarms/timers, battery. ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
-                append("User instructions: ${s.customInstructions}")
+                append(s.customInstructions.take(220))
             }
         }
         val femaleVoice = com.example.data.sanitizeFemaleGeminiVoice(
@@ -1209,7 +1319,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                         if (_handsFreeActive.value || sessionContinuousActive) {
                             if (appInForeground) {
                                 startDirectAudioTurn()
-                            } else {
+                            } else if (FloatingOverlayService.isOverlayRunning.value) {
                                 ForegroundAssistantService.start(
                                     context = appContext,
                                     assistantName = settings.value.assistantName,
@@ -2017,7 +2127,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleForegroundWakeService(enable: Boolean) {
+    fun toggleOverlayBubble(enable: Boolean) {
         viewModelScope.launch {
             if (enable) {
                 if (!requireGeminiApiKey()) return@launch
@@ -2025,18 +2135,44 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.RECORD_AUDIO))
                     return@launch
                 }
+                if (!Settings.canDrawOverlays(appContext)) {
+                    runCatching {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${appContext.packageName}")
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        appContext.startActivity(intent)
+                    }
+                    _systemEvents.tryEmit(
+                        SystemEvent.ShowToast("Display over other apps পারমিশন চালু করে আবার Floating Bubble অন করুন")
+                    )
+                    return@launch
+                }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !permissionManager.hasNotifications()) {
                     _systemEvents.tryEmit(SystemEvent.RequestRuntimePermission(android.Manifest.permission.POST_NOTIFICATIONS))
                 }
-                // Upgrade background listening straight to real-time Gemini Live for zero-delay responses!
+                FloatingOverlayService.start(appContext, isListening = true, isSpeaking = false)
+                settingsManager.setOverlayBubbleEnabled(true)
+                // Brief wait so isOverlayRunning flips true before startHandsFreeSession checks it
+                var waited = 0L
+                while (!FloatingOverlayService.isOverlayRunning.value && waited < 350L) {
+                    delay(25L)
+                    waited += 25L
+                }
                 startHandsFreeSession()
-                _systemEvents.tryEmit(SystemEvent.ShowToast("Background Gemini Live listening enabled"))
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Floating Bubble চালু — ব্যাকগ্রাউন্ড লিসেনিং অন!"))
             } else {
-                stopHandsFreeSession()
-                _systemEvents.tryEmit(SystemEvent.ShowToast("Background listening stopped"))
+                FloatingOverlayService.stop(appContext)
+                settingsManager.setOverlayBubbleEnabled(false)
+                stopHandsFreeSession(stopOverlay = true)
+                _systemEvents.tryEmit(SystemEvent.ShowToast("Floating Bubble বন্ধ — ব্যাকগ্রাউন্ড লিসেনিং অফ!"))
             }
             refreshSystemSnapshot()
         }
+    }
+
+    fun toggleForegroundWakeService(enable: Boolean) {
+        toggleOverlayBubble(enable)
     }
 
     fun runDirectQuickTool(toolName: String, params: Map<String, String> = emptyMap()) {
@@ -2112,7 +2248,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             if (!preserveStatus) {
                 _activeStatusLine.value = ""
             }
-            if (!appInForeground && hasVerifiedGeminiKey() && (_handsFreeActive.value || settings.value.backgroundListeningEnabled)) {
+            if (!appInForeground && hasVerifiedGeminiKey() && _handsFreeActive.value && FloatingOverlayService.isOverlayRunning.value) {
                 ForegroundAssistantService.setPaused(false)
             } else if (autoListenAfter && hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
                 scheduleNextListen(60L)
@@ -2293,7 +2429,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     fun updateGeminiApiKeyAndConnect(apiKey: String) = viewModelScope.launch {
         val clean = apiKey.trim()
         if (clean.isBlank()) {
-            stopHandsFreeSession()
+            stopHandsFreeSession(stopOverlay = true)
             settingsManager.clearGeminiVerification(clearKey = true)
             _apiTestStatus.value = "API key cleared."
             _apiTestError.value = null
@@ -2326,7 +2462,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _apiTestStatus.value = "✓ Connected! Auto-selected: ${result.activeModelId} (${result.availableModels.size} models detected)."
             _apiTestError.value = null
         } else {
-            stopHandsFreeSession()
+            stopHandsFreeSession(stopOverlay = true)
             settingsManager.clearGeminiVerification(clearKey = true)
             val err = result.errorMessage ?: "Invalid Gemini API key. Connection failed."
             _apiTestStatus.value = ""
@@ -2424,7 +2560,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 _visionError.value = null
                 _apiTestStatus.value = "✓ Connected! Active model: ${result.activeModelId} (${result.availableModels.size} models detected)."
             } else {
-                stopHandsFreeSession()
+                stopHandsFreeSession(stopOverlay = true)
                 settingsManager.clearGeminiVerification(clearKey = true)
                 _apiTestStatus.value = ""
                 _apiTestError.value = "FAILED: ${result.errorMessage ?: "Gemini key verification failed."}"

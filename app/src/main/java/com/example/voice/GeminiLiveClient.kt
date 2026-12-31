@@ -177,7 +177,17 @@ class GeminiLiveClient {
                 listener.onFallbackNeeded("No Live model enabled for this API key.")
                 return@launch
             }
-            connectToLiveModel(cleanKey, models, 0, safeVoice, systemInstruction, toolsJson, includeTools = true, includeVadPadding = true)
+            connectToLiveModel(
+                cleanKey,
+                models,
+                0,
+                safeVoice,
+                systemInstruction,
+                toolsJson,
+                includeTools = true,
+                includeVadPadding = true,
+                includeThinkingZero = true
+            )
         }
     }
 
@@ -244,7 +254,8 @@ class GeminiLiveClient {
         systemInstruction: String,
         toolsJson: JSONArray?,
         includeTools: Boolean,
-        includeVadPadding: Boolean
+        includeVadPadding: Boolean,
+        includeThinkingZero: Boolean = true
     ) {
         if (closing.get()) return
         if (index >= models.size) {
@@ -257,7 +268,7 @@ class GeminiLiveClient {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encodedKey"
         val request = Request.Builder().url(url).build()
 
-        Log.i(TAG, "Connecting Gemini Live model=$modelId voice=$voiceName tools=$includeTools padding=$includeVadPadding")
+        Log.i(TAG, "Connecting Gemini Live model=$modelId voice=$voiceName tools=$includeTools padding=$includeVadPadding think0=$includeThinkingZero")
         var didCompleteSetup = false
 
         val ws = okHttp.newWebSocket(request, object : WebSocketListener() {
@@ -270,6 +281,11 @@ class GeminiLiveClient {
                     put("model", "models/$modelId")
                     put("generationConfig", JSONObject().apply {
                         put("responseModalities", JSONArray().apply { put("AUDIO") })
+                        if (includeThinkingZero) {
+                            put("thinkingConfig", JSONObject().apply {
+                                put("thinkingBudget", 0)
+                            })
+                        }
                         put("speechConfig", JSONObject().apply {
                             put("voiceConfig", JSONObject().apply {
                                 put("prebuiltVoiceConfig", JSONObject().apply {
@@ -291,9 +307,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 300)
+                                put("prefixPaddingMs", 180)
                             }
-                            put("silenceDurationMs", 450)
+                            put("silenceDurationMs", 240)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -330,7 +346,7 @@ class GeminiLiveClient {
                 if (closing.get()) return
                 Log.w(TAG, "Gemini Live failed on $modelId (http=${response?.code}): ${t.message}")
                 if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools, includeVadPadding)
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools, includeVadPadding, includeThinkingZero)
                 } else {
                     stopInternal(notifyClosed = false)
                     listener?.onFallbackNeeded(t.message ?: "Live WebSocket error")
@@ -340,13 +356,16 @@ class GeminiLiveClient {
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (closing.get()) return
                 Log.i(TAG, "Gemini Live closed on $modelId (code=$code, reason=$reason)")
-                if (!didCompleteSetup && includeVadPadding && (code == 1007 || reason.contains("prefixPadding", true) || reason.contains("unknown", true))) {
-                    // FIRST strip prefixPaddingMs while KEEPING tools enabled!
-                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = includeTools, includeVadPadding = false)
+                if (!didCompleteSetup && includeThinkingZero && (code == 1007 || reason.contains("thinking", true) || reason.contains("unknown", true))) {
+                    // FIRST strip thinkingConfig while keeping tools and VAD padding!
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = includeTools, includeVadPadding = includeVadPadding, includeThinkingZero = false)
+                } else if (!didCompleteSetup && includeVadPadding && (code == 1007 || reason.contains("prefixPadding", true) || reason.contains("unknown", true))) {
+                    // SECOND strip prefixPaddingMs while KEEPING tools enabled!
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = includeTools, includeVadPadding = false, includeThinkingZero = false)
                 } else if (!didCompleteSetup && includeTools && (code == 1007 || reason.contains("tool", true) || reason.contains("function", true))) {
-                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = false, includeVadPadding = false)
+                    connectToLiveModel(apiKey, models, index, voiceName, systemInstruction, toolsJson, includeTools = false, includeVadPadding = false, includeThinkingZero = false)
                 } else if (!didCompleteSetup && index + 1 < models.size) {
-                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools = true, includeVadPadding = true)
+                    connectToLiveModel(apiKey, models, index + 1, voiceName, systemInstruction, toolsJson, includeTools = true, includeVadPadding = true, includeThinkingZero = true)
                 } else {
                     stopInternal(notifyClosed = true)
                 }

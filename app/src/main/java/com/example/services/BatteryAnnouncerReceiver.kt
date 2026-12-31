@@ -16,9 +16,20 @@ class BatteryAnnouncerReceiver(
     override fun onReceive(context: Context?, intent: Intent?) {
         val action = intent?.action ?: return
         val bm = context?.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-        val pct = if (level >= 0) (level * 100) / scale else (bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1)
+        var level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        var scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        if (level < 0 && context != null) {
+            val sticky = runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+            level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            scale = (sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        }
+        val pct = if (level >= 0) {
+            ((level * 100) / scale).coerceIn(0, 100)
+        } else {
+            (bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1).coerceIn(-1, 100)
+        }
         if (pct < 0) return
 
         when (action) {

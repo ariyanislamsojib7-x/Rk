@@ -222,6 +222,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
     val notificationAccessConnected by jarvisCore.notificationAccessConnected.collectAsStateWithLifecycle()
     val activeNotifications by jarvisCore.activeNotifications.collectAsStateWithLifecycle()
     val foregroundServiceRunning by jarvisCore.foregroundServiceRunning.collectAsStateWithLifecycle()
+    val overlayRunning by jarvisCore.overlayRunning.collectAsStateWithLifecycle()
     val bengaliVoiceAvailable by jarvisCore.bengaliVoiceAvailable.collectAsStateWithLifecycle()
     val availableVoices by jarvisCore.availableVoices.collectAsStateWithLifecycle()
     val activeVoiceLabel by jarvisCore.activeVoiceLabel.collectAsStateWithLifecycle()
@@ -393,6 +394,11 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
             TaspiyaDrawerContent(
                 settings = settings,
                 currentScreen = currentScreen,
+                overlayRunning = overlayRunning,
+                onToggleOverlay = {
+                    jarvisCore.toggleOverlayBubble(!overlayRunning)
+                    scope.launch { drawerState.close() }
+                },
                 onNavigate = { target ->
                     currentScreen = target
                     scope.launch { drawerState.close() }
@@ -521,7 +527,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                             errorText = errorText,
                             telemetry = telemetry,
                             accessibilityConnected = accessibilityConnected,
-                            foregroundServiceRunning = foregroundServiceRunning,
+                            foregroundServiceRunning = overlayRunning,
                             messages = messages,
                             lastToolTrace = lastToolTrace,
                             pendingMemory = pendingMemory,
@@ -531,7 +537,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                             draftInput = draftInput,
                             onConsumeDraft = { jarvisCore.consumeDraftInput() },
                             onEditMessage = { jarvisCore.requestEditMessage(it) },
-                            onToggleBgMic = { jarvisCore.toggleForegroundWakeService(!foregroundServiceRunning) },
+                            onToggleBgMic = { jarvisCore.toggleOverlayBubble(!overlayRunning) },
                             onToggleThinkHarder = { jarvisCore.toggleThinkHarder() },
                             onSpeakMessage = { text, lang -> jarvisCore.speakMessageAloud(text, lang) },
                             onRegenerateMessage = { prompt -> jarvisCore.regenerateLastResponse(prompt) },
@@ -697,23 +703,26 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 
-                TaspiyaScreen.BATTERY -> BatteryAnnouncerScreen(
-                    settings = settings,
-                    telemetry = telemetry,
-                    onToggleEnabled = { jarvisCore.setBatteryAnnounceEnabled(it) },
-                    onTogglePlug = { jarvisCore.setBatteryPlugEnabled(it) },
-                    onToggleUnplug = { jarvisCore.setBatteryUnplugEnabled(it) },
-                    onToggleLow = { jarvisCore.setBatteryLowEnabled(it) },
-                    onUpdateLowPercent = { jarvisCore.setBatteryLowPercent(it) },
-                    onToggleFull = { jarvisCore.setBatteryFullEnabled(it) },
-                    onUpdateFullPercent = { jarvisCore.setBatteryFullPercent(it) },
-                    onUpdatePlugTemplate = { jarvisCore.updateBatteryPlugTemplate(it) },
-                    onUpdateUnplugTemplate = { jarvisCore.updateBatteryUnplugTemplate(it) },
-                    onUpdateLowTemplate = { jarvisCore.updateBatteryLowTemplate(it) },
-                    onUpdateFullTemplate = { jarvisCore.updateBatteryFullTemplate(it) },
-                    onPreviewTemplate = { tpl -> jarvisCore.speakTemplate(tpl) },
-                    onBack = { currentScreen = TaspiyaScreen.HOME }
-                )
+                TaspiyaScreen.BATTERY -> {
+                    LaunchedEffect(Unit) { jarvisCore.refreshSystemSnapshot() }
+                    BatteryAnnouncerScreen(
+                        settings = settings,
+                        telemetry = telemetry,
+                        onToggleEnabled = { jarvisCore.setBatteryAnnounceEnabled(it) },
+                        onTogglePlug = { jarvisCore.setBatteryPlugEnabled(it) },
+                        onToggleUnplug = { jarvisCore.setBatteryUnplugEnabled(it) },
+                        onToggleLow = { jarvisCore.setBatteryLowEnabled(it) },
+                        onUpdateLowPercent = { jarvisCore.setBatteryLowPercent(it) },
+                        onToggleFull = { jarvisCore.setBatteryFullEnabled(it) },
+                        onUpdateFullPercent = { jarvisCore.setBatteryFullPercent(it) },
+                        onUpdatePlugTemplate = { jarvisCore.updateBatteryPlugTemplate(it) },
+                        onUpdateUnplugTemplate = { jarvisCore.updateBatteryUnplugTemplate(it) },
+                        onUpdateLowTemplate = { jarvisCore.updateBatteryLowTemplate(it) },
+                        onUpdateFullTemplate = { jarvisCore.updateBatteryFullTemplate(it) },
+                        onPreviewTemplate = { tpl -> jarvisCore.speakTemplate(tpl) },
+                        onBack = { currentScreen = TaspiyaScreen.HOME }
+                    )
+                }
 
                 TaspiyaScreen.PERMISSIONS -> PermissionsHubScreen(
                     permissionStatuses = permissionStatuses,
@@ -724,7 +733,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.AUTOMATION -> AutomationScreen(
                     settings = settings,
-                    foregroundServiceRunning = foregroundServiceRunning,
+                    foregroundServiceRunning = overlayRunning,
                     notificationAccessConnected = notificationAccessConnected,
                     termuxInstalled = jarvisCore.isTermuxInstalled(),
                     pendingRemindersCount = reminders.count { !it.isDone },
@@ -733,9 +742,9 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     onStopAll = {
                         jarvisCore.setAutomationEnabled(false)
                         jarvisCore.setAutomationPaused(false)
-                        jarvisCore.toggleForegroundWakeService(false)
+                        jarvisCore.toggleOverlayBubble(false)
                     },
-                    onToggleBgMic = { jarvisCore.toggleForegroundWakeService(it) },
+                    onToggleBgMic = { jarvisCore.toggleOverlayBubble(it) },
                     onBack = { currentScreen = TaspiyaScreen.HOME }
                 )
 
@@ -796,7 +805,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                         SettingsScreen(
                             settings = settings,
                             permissionStatuses = permissionStatuses,
-                            foregroundServiceRunning = foregroundServiceRunning,
+                            foregroundServiceRunning = overlayRunning,
                             bengaliVoiceAvailable = bengaliVoiceAvailable,
                             availableVoices = availableVoices,
                             activeVoiceLabel = activeVoiceLabel,
@@ -811,7 +820,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                             onUpdatePitch = { jarvisCore.updateTtsPitch(it) },
                             onToggleAutoSpeak = { jarvisCore.setAutoSpeak(it) },
                             onToggleConfirmSensitive = { jarvisCore.setConfirmSensitive(it) },
-                            onToggleForegroundService = { jarvisCore.toggleForegroundWakeService(it) },
+                            onToggleForegroundService = { jarvisCore.toggleOverlayBubble(it) },
                             onTestVoice = { jarvisCore.testAssistantVoice() },
                             onRequestPermission = handlePermissionClick,
                             onOpenSettingsSection = { section ->
