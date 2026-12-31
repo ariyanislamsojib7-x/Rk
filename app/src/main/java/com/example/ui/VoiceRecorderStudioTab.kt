@@ -1,0 +1,969 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.ai.GeminiService
+import com.example.data.AssistantSettings
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusCoral
+import com.example.ui.theme.StatusEmerald
+import com.example.utils.DeviceUtilitiesEngine
+import com.example.voice.BUILT_IN_FEMALE_VOICES
+import com.example.voice.BUILT_IN_MALE_VOICES
+import com.example.voice.CartesiaAiClient
+import com.example.voice.CustomImportedVoice
+import com.example.voice.CustomVoiceStore
+import com.example.voice.RecorderVoiceMode
+import com.example.voice.VoiceDspEngine
+import com.example.voice.WavPcmRecorder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun VoiceRecorderStudioTab(
+    settings: AssistantSettings,
+    geminiService: GeminiService,
+    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean) -> Unit,
+    onClearCartesiaSession: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var hasMic by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var selectedMode by remember { mutableStateOf(RecorderVoiceMode.NONE) }
+    var selectedMaleId by remember { mutableStateOf(BUILT_IN_MALE_VOICES.first().id) }
+    var selectedFemaleId by remember { mutableStateOf(BUILT_IN_FEMALE_VOICES.first().id) }
+
+    var customVoices by remember { mutableStateOf(CustomVoiceStore.loadVoices(context)) }
+    var selectedCustomId by remember { mutableStateOf(customVoices.firstOrNull()?.id.orEmpty()) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var importNameDraft by remember { mutableStateOf("") }
+    var importIsMale by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+
+    // Cartesia AI form state
+    var cartesiaKeyDraft by remember(settings.cartesiaApiKey) { mutableStateOf(settings.cartesiaApiKey) }
+    var cartesiaVoiceDraft by remember(settings.cartesiaVoiceId) { mutableStateOf(settings.cartesiaVoiceId) }
+    var showCartesiaKey by remember { mutableStateOf(false) }
+    var verifyingCartesia by remember { mutableStateOf(false) }
+    var cartesiaStatusMsg by remember { mutableStateOf<String?>(null) }
+    var cartesiaErrorMsg by remember { mutableStateOf<String?>(null) }
+    var cartesiaTextDraft by remember { mutableStateOf("") }
+
+    // Recording & conversion state
+    val pcmRecorder = remember { WavPcmRecorder() }
+    var isRecording by remember { mutableStateOf(false) }
+    var isProcessing by remember { mutableStateOf(false) }
+    var processingLabel by remember { mutableStateOf("Converting voice…") }
+    var elapsedSec by remember { mutableLongStateOf(0L) }
+    var liveAmp by remember { mutableFloatStateOf(0f) }
+    var lastConvertedFile by remember { mutableStateOf<File?>(null) }
+    var lastOriginalFile by remember { mutableStateOf<File?>(null) }
+    var lastTranscript by remember { mutableStateOf("") }
+    var statusError by remember { mutableStateOf<String?>(null) }
+
+    // Playback state
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingPath by remember { mutableStateOf<String?>(null) }
+
+    var recordings by remember {
+        mutableStateOf(
+            DeviceUtilitiesEngine.recordingsDir(context).listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+        )
+    }
+
+    fun refreshRecordings() {
+        recordings = DeviceUtilitiesEngine.recordingsDir(context).listFiles()
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+    }
+
+    fun refreshCustomVoices(selectId: String? = null) {
+        val loaded = CustomVoiceStore.loadVoices(context)
+        customVoices = loaded
+        if (selectId != null) {
+            selectedCustomId = selectId
+        } else if (loaded.none { it.id == selectedCustomId }) {
+            selectedCustomId = loaded.firstOrNull()?.id.orEmpty()
+        }
+    }
+
+    fun stopPlayback() {
+        runCatching { player?.stop(); player?.release() }
+        player = null
+        playingPath = null
+    }
+
+    fun togglePlayback(file: File) {
+        if (playingPath == file.absolutePath) {
+            stopPlayback()
+            return
+        }
+        stopPlayback()
+        runCatching {
+            player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setVolume(1.0f, 1.0f)
+                setDataSource(file.absolutePath)
+                setOnCompletionListener {
+                    playingPath = null
+                }
+                prepare()
+                start()
+            }
+            playingPath = file.absolutePath
+        }.onFailure {
+            Toast.makeText(context, "Playback failed: ${it.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareAudioFile(file: File) {
+        runCatching {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val copy = File(exportDir, file.name)
+            file.copyTo(copy, overwrite = true)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
+            val mime = if (file.extension.equals("wav", true)) "audio/wav" else "audio/mp4"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share Audio").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hasMic = it
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingImportUri = uri
+            importNameDraft = ""
+            importIsMale = false
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            elapsedSec = 0L
+            var ticks = 0
+            while (isRecording) {
+                delay(100L)
+                liveAmp = pcmRecorder.currentAmplitude
+                ticks++
+                if (ticks % 10 == 0) elapsedSec++
+            }
+        } else {
+            liveAmp = 0f
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pcmRecorder.cancel()
+            stopPlayback()
+        }
+    }
+
+    // Import Voice naming & gender dialog
+    pendingImportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { if (!importing) pendingImportUri = null },
+            title = { Text("Import Voice Sample") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "ফোনের স্টোরেজ থেকে নেওয়া অডিওটির নাম ও ধরন (Male / Female) বেছে নিন:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = importNameDraft,
+                        onValueChange = { importNameDraft = it },
+                        label = { Text("Voice Name (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = importIsMale,
+                            onClick = { importIsMale = true },
+                            label = { Text("Male (ছেলে)") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = !importIsMale,
+                            onClick = { importIsMale = false },
+                            label = { Text("Female (মেয়ে)") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                    if (importing) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Analyzing voice pitch…", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !importing,
+                    onClick = {
+                        scope.launch {
+                            importing = true
+                            CustomVoiceStore.importFromUri(context, uri, importNameDraft, importIsMale)
+                                .onSuccess { v ->
+                                    refreshCustomVoices(selectId = v.id)
+                                    selectedMode = RecorderVoiceMode.IMPORTED
+                                    Toast.makeText(
+                                        context,
+                                        "Imported '${v.name}' (${if (v.isMale) "Male" else "Female"}, ~${v.estimatedPitchHz.toInt()} Hz)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, "Import failed: ${it.localizedMessage}", Toast.LENGTH_LONG).show()
+                                }
+                            importing = false
+                            pendingImportUri = null
+                        }
+                    }
+                ) { Text("Save Voice") }
+            },
+            dismissButton = {
+                TextButton(enabled = !importing, onClick = { pendingImportUri = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // 1. Voice Model Mode Selector
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text("Voice Model", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "রেকর্ডিং শুরু করার আগে ভয়েস বেছে নিন — None দিলে আপনার আসল কণ্ঠই রেকর্ড হবে।",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RecorderVoiceMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = selectedMode == mode,
+                    onClick = { selectedMode = mode; statusError = null },
+                    label = { Text("${mode.label} • ${mode.bnLabel}") },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("recorder_mode_${mode.name.lowercase()}")
+                )
+            }
+        }
+
+        // Mode-specific sub-panel
+        when (selectedMode) {
+            RecorderVoiceMode.NONE -> {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Original Mode: কোনো পরিবর্তন ছাড়াই আপনার নিজের আসল কণ্ঠ রেকর্ড ও সেভ হবে।",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusEmerald
+                )
+            }
+
+            RecorderVoiceMode.MALE -> {
+                Spacer(Modifier.height(10.dp))
+                Text("Male Voice Models (ছেলে)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BUILT_IN_MALE_VOICES.forEach { p ->
+                        FilterChip(
+                            selected = selectedMaleId == p.id,
+                            onClick = { selectedMaleId = p.id },
+                            label = { Text("${p.name} (${p.bnSubtitle})") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+
+            RecorderVoiceMode.FEMALE -> {
+                Spacer(Modifier.height(10.dp))
+                Text("Female Voice Models (মেয়ে)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BUILT_IN_FEMALE_VOICES.forEach { p ->
+                        FilterChip(
+                            selected = selectedFemaleId == p.id,
+                            onClick = { selectedFemaleId = p.id },
+                            label = { Text("${p.name} (${p.bnSubtitle})") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+
+            RecorderVoiceMode.IMPORTED -> {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_voice_storage_btn")
+                ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Import Voice from Phone Storage")
+                }
+                val maleImports = customVoices.filter { it.isMale }
+                val femaleImports = customVoices.filter { !it.isMale }
+                if (customVoices.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "ফোনের মেমোরি থেকে যেকোনো ছেলে বা মেয়ের অডিও ইমপোর্ট করুন — অ্যাপ স্বয়ংক্রিয়ভাবে ভয়েসের পিচ মেপে আপনার রেকর্ড করা কণ্ঠ রূপান্তর করবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    if (maleImports.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Imported Male (${maleImports.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(4.dp))
+                        maleImports.forEach { v ->
+                            ImportedVoiceRow(
+                                voice = v,
+                                selected = selectedCustomId == v.id,
+                                playing = playingPath == v.filePath,
+                                onSelect = { selectedCustomId = v.id },
+                                onPlay = { togglePlayback(File(v.filePath)) },
+                                onDelete = {
+                                    if (playingPath == v.filePath) stopPlayback()
+                                    CustomVoiceStore.deleteVoice(context, v.id)
+                                    refreshCustomVoices()
+                                }
+                            )
+                        }
+                    }
+                    if (femaleImports.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Imported Female (${femaleImports.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(4.dp))
+                        femaleImports.forEach { v ->
+                            ImportedVoiceRow(
+                                voice = v,
+                                selected = selectedCustomId == v.id,
+                                playing = playingPath == v.filePath,
+                                onSelect = { selectedCustomId = v.id },
+                                onPlay = { togglePlayback(File(v.filePath)) },
+                                onDelete = {
+                                    if (playingPath == v.filePath) stopPlayback()
+                                    CustomVoiceStore.deleteVoice(context, v.id)
+                                    refreshCustomVoices()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            RecorderVoiceMode.CARTESIA -> {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Cartesia AI (Free / Paid)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (settings.cartesiaVerified) {
+                        Surface(shape = RoundedCornerShape(999.dp), color = StatusEmerald.copy(alpha = 0.16f)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(14.dp))
+                                Text(
+                                    settings.cartesiaVoiceName.ifBlank { "Connected" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cartesiaKeyDraft,
+                    onValueChange = { cartesiaKeyDraft = it; cartesiaErrorMsg = null },
+                    label = { Text("Cartesia API Key") },
+                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showCartesiaKey = !showCartesiaKey }) {
+                            Icon(
+                                if (showCartesiaKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle key visibility"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showCartesiaKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("cartesia_api_key_input")
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cartesiaVoiceDraft,
+                    onValueChange = { cartesiaVoiceDraft = it; cartesiaErrorMsg = null },
+                    label = { Text("Cartesia Voice ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("cartesia_voice_id_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !verifyingCartesia,
+                        onClick = {
+                            scope.launch {
+                                verifyingCartesia = true
+                                cartesiaErrorMsg = null
+                                cartesiaStatusMsg = null
+                                val res = CartesiaAiClient.verifyVoice(cartesiaKeyDraft, cartesiaVoiceDraft)
+                                if (res.ok) {
+                                    onSaveCartesiaSession(cartesiaKeyDraft, cartesiaVoiceDraft, res.voiceName, true)
+                                    cartesiaStatusMsg = "Connected: ${res.voiceName}" +
+                                        (if (res.language.isNotBlank()) " (${res.language})" else "")
+                                } else {
+                                    onSaveCartesiaSession(cartesiaKeyDraft, cartesiaVoiceDraft, "", false)
+                                    cartesiaErrorMsg = res.errorMessage ?: "Verification failed."
+                                }
+                                verifyingCartesia = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cartesia_verify_btn")
+                    ) {
+                        if (verifyingCartesia) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        } else {
+                            Text("Connect & Verify")
+                        }
+                    }
+                    if (settings.cartesiaVerified || settings.cartesiaApiKey.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onClearCartesiaSession()
+                                cartesiaKeyDraft = ""
+                                cartesiaVoiceDraft = ""
+                                cartesiaStatusMsg = null
+                                cartesiaErrorMsg = null
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("Clear") }
+                    }
+                }
+                cartesiaStatusMsg?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = StatusEmerald)
+                }
+                cartesiaErrorMsg?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = StatusCoral)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Note: Cartesia-তে সরাসরি audio-to-audio /voice-changer বন্ধ হয়েছে। তাই রেকর্ড করলে আপনার কথা টেক্সটে কনভার্ট করে (Gemini key দিয়ে) সরাসরি Cartesia Sonic 3.6 ভয়েসে নতুন অডিও তৈরি হবে। চাইলে নিচে সরাসরি টেক্সট লিখেও তৈরি করতে পারেন:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cartesiaTextDraft,
+                    onValueChange = { cartesiaTextDraft = it },
+                    label = { Text("Optional: Type Bengali/English text for Cartesia") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (cartesiaTextDraft.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        enabled = !isProcessing && settings.cartesiaVerified,
+                        onClick = {
+                            scope.launch {
+                                isProcessing = true
+                                processingLabel = "Generating Cartesia AI voice…"
+                                statusError = null
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                val outFile = File(DeviceUtilitiesEngine.recordingsDir(context), "CARTESIA_${stamp}.wav")
+                                CartesiaAiClient.synthesizeToWav(
+                                    apiKey = settings.cartesiaApiKey,
+                                    voiceId = settings.cartesiaVoiceId,
+                                    transcript = cartesiaTextDraft,
+                                    outputFile = outFile
+                                ).onSuccess { f ->
+                                    lastConvertedFile = f
+                                    lastTranscript = cartesiaTextDraft.trim()
+                                    refreshRecordings()
+                                    togglePlayback(f)
+                                }.onFailure {
+                                    statusError = it.localizedMessage ?: "Cartesia generation failed."
+                                }
+                                isProcessing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Generate with Cartesia AI")
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Main Voice Recorder Card (preserves Screenshot 2 clean visual identity)
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                Icons.Rounded.Mic,
+                contentDescription = null,
+                tint = if (isRecording) StatusCoral else MaterialTheme.colorScheme.primary
+            )
+            Text("Voice Recorder", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "%02d : %02d".format(elapsedSec / 60, elapsedSec % 60),
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (isRecording) StatusCoral else MaterialTheme.colorScheme.onSurface
+        )
+        if (isRecording) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { liveAmp.coerceIn(0.05f, 1f) },
+                color = StatusCoral,
+                modifier = Modifier.fillMaxWidth().height(6.dp)
+            )
+        }
+        if (isProcessing) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(processingLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        statusError?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = StatusCoral)
+        }
+        Spacer(Modifier.height(12.dp))
+        if (!hasMic) {
+            Button(
+                onClick = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("Grant Microphone Permission")
+            }
+        } else {
+            Button(
+                enabled = !isProcessing,
+                onClick = {
+                    if (!isRecording) {
+                        statusError = null
+                        stopPlayback()
+                        if (selectedMode == RecorderVoiceMode.IMPORTED && customVoices.none { it.id == selectedCustomId }) {
+                            statusError = "প্রথমে ফোনের স্টোরেজ থেকে একটি ভয়েস ইমপোর্ট করুন।"
+                            return@Button
+                        }
+                        if (selectedMode == RecorderVoiceMode.CARTESIA && !settings.cartesiaVerified) {
+                            statusError = "প্রথমে Cartesia AI API Key এবং Voice ID দিয়ে Connect & Verify করুন।"
+                            return@Button
+                        }
+                        pcmRecorder.start { err ->
+                            scope.launch {
+                                statusError = err
+                                isRecording = false
+                            }
+                        }
+                        isRecording = true
+                    } else {
+                        isRecording = false
+                        scope.launch {
+                            isProcessing = true
+                            val pcm = pcmRecorder.stopAndGetPcm()
+                            val sampleRate = pcmRecorder.getSampleRate()
+                            if (pcm.size < sampleRate / 5) {
+                                statusError = "রেকর্ডিং খুব ছোট। আবার চেষ্টা করুন।"
+                                isProcessing = false
+                                return@launch
+                            }
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                            val recDir = DeviceUtilitiesEngine.recordingsDir(context)
+                            val origFile = File(recDir, "ORIG_${stamp}.wav")
+                            withContext(Dispatchers.IO) {
+                                VoiceDspEngine.writeWavFile(pcm, sampleRate, origFile)
+                            }
+                            lastOriginalFile = origFile
+                            lastTranscript = ""
+
+                            when (selectedMode) {
+                                RecorderVoiceMode.NONE -> {
+                                    lastConvertedFile = origFile
+                                    refreshRecordings()
+                                    togglePlayback(origFile)
+                                }
+
+                                RecorderVoiceMode.MALE -> {
+                                    val profile = BUILT_IN_MALE_VOICES.firstOrNull { it.id == selectedMaleId }
+                                        ?: BUILT_IN_MALE_VOICES.first()
+                                    processingLabel = "Converting to ${profile.name}…"
+                                    val outFile = File(recDir, "MALE_${stamp}.wav")
+                                    withContext(Dispatchers.IO) {
+                                        val converted = VoiceDspEngine.convertVoice(
+                                            pcm, sampleRate, profile.pitchFactor, profile.warmthGain, profile.brightnessGain
+                                        )
+                                        VoiceDspEngine.writeWavFile(converted, sampleRate, outFile)
+                                    }
+                                    lastConvertedFile = outFile
+                                    refreshRecordings()
+                                    togglePlayback(outFile)
+                                }
+
+                                RecorderVoiceMode.FEMALE -> {
+                                    val profile = BUILT_IN_FEMALE_VOICES.firstOrNull { it.id == selectedFemaleId }
+                                        ?: BUILT_IN_FEMALE_VOICES.first()
+                                    processingLabel = "Converting to ${profile.name}…"
+                                    val outFile = File(recDir, "FEMALE_${stamp}.wav")
+                                    withContext(Dispatchers.IO) {
+                                        val converted = VoiceDspEngine.convertVoice(
+                                            pcm, sampleRate, profile.pitchFactor, profile.warmthGain, profile.brightnessGain
+                                        )
+                                        VoiceDspEngine.writeWavFile(converted, sampleRate, outFile)
+                                    }
+                                    lastConvertedFile = outFile
+                                    refreshRecordings()
+                                    togglePlayback(outFile)
+                                }
+
+                                RecorderVoiceMode.IMPORTED -> {
+                                    val target = customVoices.firstOrNull { it.id == selectedCustomId }
+                                    if (target == null) {
+                                        statusError = "কোনো ইমপোর্টেড ভয়েস সিলেক্ট করা নেই।"
+                                    } else {
+                                        processingLabel = "Matching '${target.name}'…"
+                                        val outFile = File(recDir, "CUSTOM_${if (target.isMale) "M" else "F"}_${stamp}.wav")
+                                        withContext(Dispatchers.IO) {
+                                            val userPitch = VoiceDspEngine.estimateMedianPitchHz(pcm, sampleRate)
+                                                ?: if (target.isMale) 185f else 125f
+                                            val ratio = (target.estimatedPitchHz / userPitch).coerceIn(0.62f, 1.55f)
+                                            val warmth = if (target.isMale) 1.32f else 0.78f
+                                            val bright = if (target.isMale) 0.90f else 1.20f
+                                            val converted = VoiceDspEngine.convertVoice(pcm, sampleRate, ratio, warmth, bright)
+                                            VoiceDspEngine.writeWavFile(converted, sampleRate, outFile)
+                                        }
+                                        lastConvertedFile = outFile
+                                        refreshRecordings()
+                                        togglePlayback(outFile)
+                                    }
+                                }
+
+                                RecorderVoiceMode.CARTESIA -> {
+                                    if (settings.customGeminiKey.isBlank()) {
+                                        statusError = "অডিও থেকে টেক্সট বুঝতে Menu > API Key-তে Gemini API Key দিন, অথবা Cartesia বক্সে সরাসরি টেক্সট লিখে Generate করুন।"
+                                        refreshRecordings()
+                                    } else {
+                                        processingLabel = "Transcribing & converting via Cartesia AI…"
+                                        val wavBytes = withContext(Dispatchers.IO) {
+                                            VoiceDspEngine.pcmToWavBytes(pcm, sampleRate)
+                                        }
+                                        runCatching {
+                                            geminiService.transcribeAudioWav(
+                                                apiKey = settings.customGeminiKey,
+                                                modelId = settings.geminiModelId,
+                                                wavAudioBytes = wavBytes
+                                            )
+                                        }.onSuccess { transcript ->
+                                            if (transcript.isBlank()) {
+                                                statusError = "কোনো স্পষ্ট কথা শোনা যায়নি। আবার চেষ্টা করুন।"
+                                            } else {
+                                                lastTranscript = transcript
+                                                val outFile = File(recDir, "CARTESIA_${stamp}.wav")
+                                                CartesiaAiClient.synthesizeToWav(
+                                                    apiKey = settings.cartesiaApiKey,
+                                                    voiceId = settings.cartesiaVoiceId,
+                                                    transcript = transcript,
+                                                    outputFile = outFile
+                                                ).onSuccess { f ->
+                                                    lastConvertedFile = f
+                                                    refreshRecordings()
+                                                    togglePlayback(f)
+                                                }.onFailure { err ->
+                                                    statusError = err.localizedMessage ?: "Cartesia synthesis failed."
+                                                    refreshRecordings()
+                                                }
+                                            }
+                                        }.onFailure { err ->
+                                            statusError = "Transcription failed: ${err.localizedMessage}"
+                                            refreshRecordings()
+                                        }
+                                    }
+                                }
+                            }
+                            isProcessing = false
+                        }
+                    }
+                },
+                colors = if (isRecording) {
+                    ButtonDefaults.buttonColors(containerColor = StatusCoral, contentColor = Color.White)
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("voice_recorder_toggle_btn")
+            ) {
+                Icon(
+                    if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        isRecording && selectedMode == RecorderVoiceMode.NONE -> "Stop & Save Original"
+                        isRecording -> "Stop & Convert Voice"
+                        else -> "Start Recording"
+                    }
+                )
+            }
+        }
+
+        // Quick playback comparison after recording
+        if (lastConvertedFile != null && lastConvertedFile?.exists() == true) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                val conv = lastConvertedFile!!
+                val convPlaying = playingPath == conv.absolutePath
+                OutlinedButton(
+                    onClick = { togglePlayback(conv) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Icon(if (convPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (conv == lastOriginalFile) "Play Original" else "Play Result")
+                }
+                if (lastOriginalFile != null && lastOriginalFile != conv && lastOriginalFile!!.exists()) {
+                    val orig = lastOriginalFile!!
+                    val origPlaying = playingPath == orig.absolutePath
+                    OutlinedButton(
+                        onClick = { togglePlayback(orig) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Icon(if (origPlaying) Icons.Rounded.Stop else Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Original")
+                    }
+                }
+            }
+            if (lastTranscript.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text("Transcript: \"$lastTranscript\"", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    // 3. Saved Recordings List
+    if (recordings.isNotEmpty()) {
+        Text("Saved Recordings (${recordings.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        recordings.forEach { file ->
+            val isPlayingThis = playingPath == file.absolutePath
+            val badge = when {
+                file.name.startsWith("CARTESIA_") -> "Cartesia AI" to StatusEmerald
+                file.name.startsWith("MALE_") -> "Male" to MaterialTheme.colorScheme.primary
+                file.name.startsWith("FEMALE_") -> "Female" to Color(0xFFE879F9)
+                file.name.startsWith("CUSTOM_M_") -> "Imported M" to StatusAmber
+                file.name.startsWith("CUSTOM_F_") -> "Imported F" to StatusAmber
+                else -> "Original" to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(file.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(badge.first, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = badge.second)
+                            Text("${file.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = { togglePlayback(file) }) {
+                        Icon(
+                            if (isPlayingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play or stop recording",
+                            tint = StatusEmerald
+                        )
+                    }
+                    IconButton(onClick = { shareAudioFile(file) }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share recording")
+                    }
+                    IconButton(onClick = {
+                        if (isPlayingThis) stopPlayback()
+                        file.delete()
+                        if (lastConvertedFile == file) lastConvertedFile = null
+                        if (lastOriginalFile == file) lastOriginalFile = null
+                        refreshRecordings()
+                    }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete recording", tint = StatusCoral)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportedVoiceRow(
+    voice: CustomImportedVoice,
+    selected: Boolean,
+    playing: Boolean,
+    onSelect: () -> Unit,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(voice.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                Text(
+                    "${if (voice.isMale) "Male" else "Female"} • ~${voice.estimatedPitchHz.toInt()} Hz",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onPlay) {
+                Icon(
+                    if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = "Preview imported voice",
+                    tint = StatusEmerald
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete imported voice", tint = StatusCoral)
+            }
+        }
+    }
+}

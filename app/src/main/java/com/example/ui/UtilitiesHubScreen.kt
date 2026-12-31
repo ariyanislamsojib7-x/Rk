@@ -84,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.ai.GeminiService
+import com.example.data.AssistantSettings
 import com.example.data.ClipboardEntity
 import com.example.data.LoanEntity
 import com.example.ui.theme.StatusAmber
@@ -101,6 +103,10 @@ import java.util.Locale
 @Composable
 fun UtilitiesHubScreen(
     initialTab: Int = 0,
+    settings: AssistantSettings = AssistantSettings(),
+    geminiService: GeminiService = remember { GeminiService() },
+    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean) -> Unit = { _, _, _, _ -> },
+    onClearCartesiaSession: () -> Unit = {},
     loans: List<LoanEntity>,
     clipboardItems: List<ClipboardEntity>,
     onAddLoan: (person: String, amount: Double, isLent: Boolean, dueDate: String, note: String) -> Unit,
@@ -148,7 +154,12 @@ fun UtilitiesHubScreen(
 
         when (tab) {
             0 -> SpeedTestTab()
-            1 -> VoiceRecorderTab()
+            1 -> VoiceRecorderStudioTab(
+                settings = settings,
+                geminiService = geminiService,
+                onSaveCartesiaSession = onSaveCartesiaSession,
+                onClearCartesiaSession = onClearCartesiaSession
+            )
             2 -> ClipboardManagerTab(
                 items = clipboardItems,
                 onSaveText = onSaveClipboardText,
@@ -245,189 +256,6 @@ private fun SpeedTestTab() {
         ) {
             if (running) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
             else Text("Start Speed Test")
-        }
-    }
-}
-
-@Composable
-private fun VoiceRecorderTab() {
-    val context = LocalContext.current
-    var hasMic by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var isRecording by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableLongStateOf(0L) }
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var activeFile by remember { mutableStateOf<File?>(null) }
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var playingPath by remember { mutableStateOf<String?>(null) }
-    var recordings by remember {
-        mutableStateOf(
-            DeviceUtilitiesEngine.recordingsDir(context).listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
-        )
-    }
-
-    fun refreshList() {
-        recordings = DeviceUtilitiesEngine.recordingsDir(context).listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
-    }
-
-    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        hasMic = it
-    }
-
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            elapsedSec = 0L
-            while (isRecording) {
-                delay(1000L)
-                elapsedSec++
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { recorder?.stop() }
-            runCatching { recorder?.release() }
-            runCatching { player?.release() }
-        }
-    }
-
-    fun startRec() {
-        runCatching {
-            val out = File(
-                DeviceUtilitiesEngine.recordingsDir(context),
-                "TASFIA_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.m4a"
-            )
-            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            mr.setAudioEncodingBitRate(96_000)
-            mr.setAudioSamplingRate(44_100)
-            mr.setOutputFile(out.absolutePath)
-            mr.prepare()
-            mr.start()
-            recorder = mr
-            activeFile = out
-            isRecording = true
-        }.onFailure {
-            Toast.makeText(context, "Could not start recording: ${it.localizedMessage}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun stopRec() {
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
-        recorder = null
-        isRecording = false
-        activeFile = null
-        refreshList()
-    }
-
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.Mic, contentDescription = null, tint = if (isRecording) StatusCoral else MaterialTheme.colorScheme.primary)
-            Text("Voice Recorder", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60),
-            style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-            color = if (isRecording) StatusCoral else MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(10.dp))
-        if (!hasMic) {
-            Button(onClick = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Grant Microphone Permission")
-            }
-        } else {
-            Button(
-                onClick = { if (isRecording) stopRec() else startRec() },
-                colors = if (isRecording) ButtonDefaults.buttonColors(containerColor = StatusCoral, contentColor = Color.White) else ButtonDefaults.buttonColors(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("voice_recorder_toggle_btn")
-            ) {
-                Icon(if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (isRecording) "Stop & Save Recording" else "Start Recording")
-            }
-        }
-    }
-
-    if (recordings.isNotEmpty()) {
-        Text("Saved Recordings (${recordings.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        recordings.forEach { file ->
-            val isPlayingThis = playingPath == file.absolutePath
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(file.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
-                        Text("${file.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = {
-                        if (isPlayingThis) {
-                            runCatching { player?.stop(); player?.release() }
-                            player = null
-                            playingPath = null
-                        } else {
-                            runCatching {
-                                player?.release()
-                                player = MediaPlayer().apply {
-                                    setDataSource(file.absolutePath)
-                                    setOnCompletionListener { playingPath = null }
-                                    prepare()
-                                    start()
-                                }
-                                playingPath = file.absolutePath
-                            }.onFailure { Toast.makeText(context, "Playback failed", Toast.LENGTH_SHORT).show() }
-                        }
-                    }) {
-                        Icon(if (isPlayingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = "Play or stop recording", tint = StatusEmerald)
-                    }
-                    IconButton(onClick = {
-                        runCatching {
-                            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                            val copy = File(exportDir, file.name)
-                            file.copyTo(copy, overwrite = true)
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "audio/mp4"
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(intent, "Share Audio").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share recording")
-                    }
-                    IconButton(onClick = {
-                        if (isPlayingThis) {
-                            runCatching { player?.release() }
-                            player = null
-                            playingPath = null
-                        }
-                        file.delete()
-                        refreshList()
-                    }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete recording", tint = StatusCoral)
-                    }
-                }
-            }
         }
     }
 }

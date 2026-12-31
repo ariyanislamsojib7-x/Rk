@@ -511,6 +511,18 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
 
                 TaspiyaScreen.UTILITIES_HUB -> UtilitiesHubScreen(
                     initialTab = utilityInitialTab,
+                    settings = settings,
+                    geminiService = jarvisCore.geminiService,
+                    onSaveCartesiaSession = { key, voiceId, voiceName, verified ->
+                        scope.launch {
+                            jarvisCore.settingsManager.saveCartesiaSession(key, voiceId, voiceName, verified)
+                        }
+                    },
+                    onClearCartesiaSession = {
+                        scope.launch {
+                            jarvisCore.settingsManager.clearCartesiaSession()
+                        }
+                    },
                     loans = loans,
                     clipboardItems = clipboardItems,
                     onAddLoan = { p, amt, lent, due, note -> jarvisCore.addLoan(p, amt, lent, due, note) },

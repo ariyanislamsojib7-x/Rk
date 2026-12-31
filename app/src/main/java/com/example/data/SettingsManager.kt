@@ -184,6 +184,11 @@ data class AssistantSettings(
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     val elevenLabsModelId: String = "eleven_v3",
+    // Optional Cartesia AI (Voice Recorder voice synthesis/conversion)
+    val cartesiaApiKey: String = "",
+    val cartesiaVoiceId: String = "",
+    val cartesiaVoiceName: String = "",
+    val cartesiaVerified: Boolean = false,
     val selectedGeminiVoiceName: String = "Aoede",
     val geminiModelId: String = "gemini-3.8-flash",
     val geminiKeyVerified: Boolean = false,
@@ -272,6 +277,10 @@ class SettingsManager(private val context: Context) {
         val ELEVEN_KEY = stringPreferencesKey("elevenlabs_api_key")
         val ELEVEN_VOICE = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVEN_MODEL = stringPreferencesKey("elevenlabs_model_id")
+        val CARTESIA_KEY = stringPreferencesKey("cartesia_api_key")
+        val CARTESIA_VOICE_ID = stringPreferencesKey("cartesia_voice_id")
+        val CARTESIA_VOICE_NAME = stringPreferencesKey("cartesia_voice_name")
+        val CARTESIA_VERIFIED = booleanPreferencesKey("cartesia_verified")
         val GEMINI_VOICE_NAME = stringPreferencesKey("selected_gemini_voice_name")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
         val GEMINI_KEY_VERIFIED = booleanPreferencesKey("gemini_key_verified")
@@ -383,6 +392,10 @@ class SettingsManager(private val context: Context) {
             elevenLabsApiKey = prefs[Keys.ELEVEN_KEY] ?: "",
             elevenLabsVoiceId = prefs[Keys.ELEVEN_VOICE] ?: d.elevenLabsVoiceId,
             elevenLabsModelId = prefs[Keys.ELEVEN_MODEL] ?: d.elevenLabsModelId,
+            cartesiaApiKey = prefs[Keys.CARTESIA_KEY] ?: "",
+            cartesiaVoiceId = prefs[Keys.CARTESIA_VOICE_ID] ?: "",
+            cartesiaVoiceName = prefs[Keys.CARTESIA_VOICE_NAME] ?: "",
+            cartesiaVerified = prefs[Keys.CARTESIA_VERIFIED] ?: false,
             selectedGeminiVoiceName = sanitizeFemaleGeminiVoice(prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName),
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             geminiKeyVerified = prefs[Keys.GEMINI_KEY_VERIFIED] ?: false,
@@ -512,6 +525,22 @@ class SettingsManager(private val context: Context) {
     suspend fun updateElevenLabsApiKey(key: String) = editString(Keys.ELEVEN_KEY, key.trim())
     suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
     suspend fun updateElevenLabsModelId(modelId: String) = editString(Keys.ELEVEN_MODEL, modelId.trim().ifEmpty { "eleven_v3" })
+    suspend fun saveCartesiaSession(apiKey: String, voiceId: String, voiceName: String, verified: Boolean) {
+        context.jarvisDataStore.edit {
+            it[Keys.CARTESIA_KEY] = apiKey.trim()
+            it[Keys.CARTESIA_VOICE_ID] = voiceId.trim()
+            it[Keys.CARTESIA_VOICE_NAME] = voiceName.trim()
+            it[Keys.CARTESIA_VERIFIED] = verified
+        }
+    }
+    suspend fun clearCartesiaSession() {
+        context.jarvisDataStore.edit {
+            it[Keys.CARTESIA_KEY] = ""
+            it[Keys.CARTESIA_VOICE_ID] = ""
+            it[Keys.CARTESIA_VOICE_NAME] = ""
+            it[Keys.CARTESIA_VERIFIED] = false
+        }
+    }
     suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, sanitizeFemaleGeminiVoice(name))
     suspend fun updateGeminiModelId(modelId: String) = editString(Keys.GEMINI_MODEL, modelId.trim().removePrefix("models/").ifEmpty { "gemini-3.8-flash" })
     suspend fun saveVerifiedGeminiSession(

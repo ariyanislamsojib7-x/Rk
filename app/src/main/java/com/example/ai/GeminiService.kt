@@ -646,6 +646,67 @@ class GeminiService {
         transcript to parsePlanJson(extracted)
     }
 
+    /**
+     * Transcribes raw WAV audio into exact plain text (Bengali, Banglish, English, Hindi, etc.)
+     * using the user's verified Gemini API key. Used by Voice Recorder's Cartesia AI mode.
+     */
+    suspend fun transcribeAudioWav(
+        apiKey: String,
+        modelId: String = MODEL_FAST,
+        wavAudioBytes: ByteArray,
+        fallbackModels: List<String> = emptyList()
+    ): String = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) throw IllegalStateException(MISSING_GEMINI_API_KEY_ERROR)
+        val normalizedPrimary = normalizeModelId(modelId)
+        val targetModel = if (normalizedPrimary.contains("flash", true) && !normalizedPrimary.contains("thinking", true)) {
+            normalizedPrimary
+        } else {
+            fallbackModels.firstOrNull {
+                it.contains("flash", true) && !it.contains("thinking", true) && !it.contains("tts", true)
+            } ?: MODEL_FAST
+        }
+        val base64Wav = Base64.encodeToString(wavAudioBytes, Base64.NO_WRAP)
+        val requestBody = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("inlineData", JSONObject().apply {
+                                put("mimeType", "audio/wav")
+                                put("data", base64Wav)
+                            })
+                        })
+                        put(JSONObject().apply {
+                            put(
+                                "text",
+                                "Transcribe every spoken word in this audio accurately in its original language (e.g., Bengali in Bengali script, English in English). Return ONLY the exact spoken transcript with no quotes, labels, or explanations. If silent, return empty string."
+                            )
+                        })
+                    })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.0)
+                put("maxOutputTokens", 1000)
+                if (targetModel.contains("flash", true) && targetModel !in modelsWithoutThinkingConfig) {
+                    put("thinkingConfig", JSONObject().apply { put("thinkingBudget", 0) })
+                }
+            })
+        }
+        val raw = executeWithAutoFallback(
+            apiKey = cleanKey,
+            primaryModel = targetModel,
+            fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
+            body = requestBody,
+            timeoutMs = 20_000,
+            maxAttempts = 3,
+            onModelUsed = {}
+        )
+        raw.trim().removeSurrounding("\"")
+    }
+
     suspend fun analyzeScreenOrImage(
         apiKey: String,
         modelId: String = MODEL_FAST,
