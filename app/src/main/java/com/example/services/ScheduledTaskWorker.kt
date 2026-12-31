@@ -19,7 +19,7 @@ class ScheduledTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val title = inputData.getString(KEY_TITLE)?.takeIf { it.isNotBlank() } ?: "TASFIA AI Reminder"
+        val title = inputData.getString(KEY_TITLE)?.takeIf { it.isNotBlank() } ?: "Tasfiya Ai Reminder"
         val message = inputData.getString(KEY_MESSAGE).orEmpty()
 
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
@@ -30,7 +30,7 @@ class ScheduledTaskWorker(
                     "Scheduled AI Tasks",
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Notifications scheduled by the user inside TASFIA AI"
+                    description = "Notifications scheduled by the user inside Tasfiya Ai"
                 }
                 nm.createNotificationChannel(channel)
             }

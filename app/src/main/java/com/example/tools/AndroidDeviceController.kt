@@ -291,7 +291,7 @@ class AndroidDeviceController(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:${context.packageName}")
                 ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                return startIntent(appIntent, "open_settings", "Opened TASFIA AI app permission settings.")
+                return startIntent(appIntent, "open_settings", "Opened Tasfiya Ai app permission settings.")
             }
             "airplane", "flight" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
             "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
@@ -304,7 +304,7 @@ class AndroidDeviceController(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")
                 ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for TASFIA AI.")
+                return startIntent(unknownIntent, "open_settings", "Opened Install Unknown Apps setting for Tasfiya Ai.")
             }
             "about", "about_phone", "device_info", "phone_info" -> Settings.ACTION_DEVICE_INFO_SETTINGS
             "privacy" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.ACTION_PRIVACY_SETTINGS else Settings.ACTION_SECURITY_SETTINGS
@@ -351,7 +351,7 @@ class AndroidDeviceController(
             return ToolExecutionResult(
                 toolName = "install_apk",
                 status = ExecutionStatus.NEEDS_PERMISSION,
-                message = "Allow \"Install unknown apps\" for TASFIA AI, then pick \"$displayName\" again to install."
+                message = "Allow \"Install unknown apps\" for Tasfiya Ai, then pick \"$displayName\" again to install."
             )
         }
         return try {
@@ -556,7 +556,7 @@ class AndroidDeviceController(
             return ToolExecutionResult(
                 toolName = "set_brightness",
                 status = ExecutionStatus.NEEDS_PERMISSION,
-                message = "Allow \"Modify System Settings\" so Taspiya Ai can adjust brightness by voice."
+                message = "Allow \"Modify System Settings\" so Tasfiya Ai can adjust brightness by voice."
             )
         }
         return try {

@@ -107,12 +107,12 @@ enum class AiProviderMode(val label: String, val subtitle: String) {
 }
 
 data class AssistantSettings(
-    val assistantName: String = "Tasfia",
+    val assistantName: String = "Tasfiya",
     val ownerName: String = "Boss",
-    val dashboardTitle: String = "TASFIA AI",
+    val dashboardTitle: String = "Tasfiya Ai",
     val profilePhotoPath: String = "",
-    val wakeWord: String = "Hey Tasfia",
-    val sleepWord: String = "Sleep Tasfia",
+    val wakeWord: String = "Hey Tasfiya",
+    val sleepWord: String = "Sleep Tasfiya",
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val voiceStyle: VoiceStyle = VoiceStyle.GEMINI_FEMALE,
     val voiceProvider: VoiceProviderMode = VoiceProviderMode.GEMINI_VOICE,
@@ -296,11 +296,11 @@ class SettingsManager(private val context: Context) {
         val rawTitle = prefs[Keys.DASHBOARD_TITLE] ?: d.dashboardTitle
         val rawWake = prefs[Keys.WAKE_WORD] ?: d.wakeWord
         AssistantSettings(
-            assistantName = if (rawAssistant.equals("Taspiya", true) || rawAssistant.equals("Jarvis", true)) "Tasfia" else rawAssistant,
+            assistantName = if (rawAssistant.equals("Taspiya", true) || rawAssistant.equals("Tasfia", true) || rawAssistant.equals("Jarvis", true)) "Tasfiya" else rawAssistant,
             ownerName = prefs[Keys.OWNER_NAME] ?: d.ownerName,
-            dashboardTitle = if (rawTitle.equals("Taspiya Ai", true) || rawTitle.equals("Jarvis Ultimate", true)) "TASFIA AI" else rawTitle,
+            dashboardTitle = if (rawTitle.equals("Taspiya Ai", true) || rawTitle.equals("TASFIA AI", true) || rawTitle.equals("Jarvis Ultimate", true)) "Tasfiya Ai" else rawTitle,
             profilePhotoPath = prefs[Keys.PROFILE_PHOTO_PATH] ?: "",
-            wakeWord = if (rawWake.equals("Hey Taspiya", true) || rawWake.equals("Hey Jarvis", true)) "Hey Tasfia" else rawWake,
+            wakeWord = if (rawWake.equals("Hey Taspiya", true) || rawWake.equals("Hey Tasfia", true) || rawWake.equals("Hey Jarvis", true)) "Hey Tasfiya" else rawWake,
             sleepWord = prefs[Keys.SLEEP_WORD] ?: d.sleepWord,
             languageMode = runCatching {
                 LanguageMode.valueOf(prefs[Keys.LANGUAGE_MODE] ?: d.languageMode.name)
@@ -406,11 +406,11 @@ class SettingsManager(private val context: Context) {
 
     suspend fun update(transform: (MutableMap<String, Any>) -> Unit) {}
 
-    suspend fun updateAssistantName(name: String) = editString(Keys.ASSISTANT_NAME, name.trim().take(24).ifEmpty { "Taspiya" })
+    suspend fun updateAssistantName(name: String) = editString(Keys.ASSISTANT_NAME, name.trim().take(24).ifEmpty { "Tasfiya" })
     suspend fun updateOwnerName(name: String) = editString(Keys.OWNER_NAME, name.trim().take(24).ifEmpty { "Boss" })
-    suspend fun updateDashboardTitle(title: String) = editString(Keys.DASHBOARD_TITLE, title.trim().take(28).ifEmpty { "Taspiya Ai" })
+    suspend fun updateDashboardTitle(title: String) = editString(Keys.DASHBOARD_TITLE, title.trim().take(28).ifEmpty { "Tasfiya Ai" })
     suspend fun updateProfilePhotoPath(path: String) = editString(Keys.PROFILE_PHOTO_PATH, path)
-    suspend fun updateWakeWord(word: String) = editString(Keys.WAKE_WORD, word.trim().take(32).ifEmpty { "Hey Taspiya" })
+    suspend fun updateWakeWord(word: String) = editString(Keys.WAKE_WORD, word.trim().take(32).ifEmpty { "Hey Tasfiya" })
     suspend fun updateLanguageMode(mode: LanguageMode) = editString(Keys.LANGUAGE_MODE, mode.name)
     suspend fun updateListeningMode(mode: ListeningMode) = editString(Keys.LISTENING_MODE, mode.name)
     suspend fun updateThemeId(themeId: AppThemeId) = editString(Keys.THEME_ID, themeId.name)
@@ -496,7 +496,7 @@ class SettingsManager(private val context: Context) {
         }
     }
     suspend fun setInstantVoiceMode(enabled: Boolean) = editBool(Keys.INSTANT_VOICE, enabled)
-    suspend fun updateSleepWord(word: String) = editString(Keys.SLEEP_WORD, word.trim().take(32).ifEmpty { "Sleep Tasfia" })
+    suspend fun updateSleepWord(word: String) = editString(Keys.SLEEP_WORD, word.trim().take(32).ifEmpty { "Sleep Tasfiya" })
     suspend fun updateVoiceProvider(mode: VoiceProviderMode) = editString(Keys.VOICE_PROVIDER, mode.name)
     suspend fun updateAppearanceMode(mode: AppAppearanceMode) = editString(Keys.APPEARANCE_MODE, mode.name)
     suspend fun updateCharacterPose(index: Int) = editInt(Keys.CHAR_POSE, index.coerceIn(0, 7))

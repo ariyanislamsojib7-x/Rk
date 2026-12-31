@@ -25,7 +25,7 @@ class ScreenUnderstanding(
         if (snapshot == null && attachedBitmap == null) {
             return Result.failure(
                 IllegalStateException(
-                    "Enable TASFIA AI Accessibility Service in Settings OR attach a screenshot/photo to inspect it with Gemini."
+                    "Enable Tasfiya Ai Accessibility Service in Settings OR attach a screenshot/photo to inspect it with Gemini."
                 )
             )
         }
@@ -40,7 +40,7 @@ class ScreenUnderstanding(
         }
 
         val prompt = buildString {
-            appendLine("You are TASFIA AI's screen understanding engine.")
+            appendLine("You are Tasfiya Ai's screen understanding engine.")
             appendLine("Explain concisely what is visible, list the top actionable controls, and suggest the safest next step.")
             appendLine("Never guess hidden passwords, OTPs, or protected content.")
             appendLine(langInstruction)

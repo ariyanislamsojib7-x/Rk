@@ -288,7 +288,7 @@ fun ProfileScreen(
     ) {
         ScreenTopHeader(
             title = "Profile",
-            subtitle = "Customize how Taspiya Ai greets you",
+            subtitle = "Customize how Tasfiya Ai greets you",
             onBack = onBack,
             testTagPrefix = "profile"
         )
@@ -507,7 +507,7 @@ fun AiEngineScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Taspiya Ai already runs built-in Gemini with zero API key. Enter custom keys only if you want private backup storage on this device.",
+                text = "Tasfiya Ai already runs built-in Gemini with zero API key. Enter custom keys only if you want private backup storage on this device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

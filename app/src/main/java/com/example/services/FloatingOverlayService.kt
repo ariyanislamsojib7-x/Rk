@@ -41,7 +41,7 @@ import kotlin.math.abs
  * Lightweight, draggable Floating Bubble Overlay drawn via WindowManager.
  * - Background microphone listening is ONLY allowed while this overlay is active.
  * - Tap bubble: toggle live listening ON/OFF.
- * - Long-press bubble: open TASFIA AI app.
+ * - Long-press bubble: open Tasfiya Ai app.
  * - Tap small × badge: close overlay & stop background listening immediately.
  * - Drag bubble anywhere; snaps smoothly to the left or right screen edge on release.
  */
@@ -144,7 +144,7 @@ class FloatingOverlayService : Service() {
         val bubble = FrameLayout(this).apply {
             background = buildBubbleBackground(listening = false, speaking = false)
             elevation = dp(8).toFloat()
-            contentDescription = "TASFIA AI Floating Bubble"
+            contentDescription = "Tasfiya Ai Floating Bubble"
         }
 
         val iconView = ImageView(this).apply {

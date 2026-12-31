@@ -1,6 +1,6 @@
 {
-  "name": "TASFIA AI",
-  "description": "TASFIA AI — Animated virtual AI companion with 8-pose character studio, Bengali/English/Hindi voice & chat, CameraX multimodal vision, wake/sleep commands, ElevenLabs & Gemini TTS, memory, reminders, and Android controls.",
+  "name": "Tasfiya Ai",
+  "description": "Tasfiya Ai — Animated virtual AI companion with 8-pose character studio, Bengali/English/Hindi voice & chat, CameraX multimodal vision, wake/sleep commands, ElevenLabs & Gemini TTS, memory, reminders, and Android controls.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -21,7 +21,7 @@ class AccessibilityController(private val context: Context) {
             ToolExecutionResult(
                 toolName = "open_accessibility_settings",
                 status = ExecutionStatus.OPENED,
-                message = "Opened Android Accessibility Settings. Enable \"Taspiya Ai\" explicitly for full hands-free screen control."
+                message = "Opened Android Accessibility Settings. Enable \"Tasfiya Ai\" explicitly for full hands-free screen control."
             )
         } catch (e: Exception) {
             ToolExecutionResult(
@@ -228,7 +228,7 @@ class AccessibilityController(private val context: Context) {
     private fun notEnabledResult(toolName: String): ToolExecutionResult = ToolExecutionResult(
         toolName = toolName,
         status = ExecutionStatus.NEEDS_PERMISSION,
-        message = "Accessibility control is off. Enable \"Taspiya Ai\" in Settings > Accessibility for full hands-free control.",
+        message = "Accessibility control is off. Enable \"Tasfiya Ai\" in Settings > Accessibility for full hands-free control.",
         requiredPermission = "ACCESSIBILITY_SERVICE"
     )
 }

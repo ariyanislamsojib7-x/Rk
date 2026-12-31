@@ -87,18 +87,18 @@ fun SplashScreen(onFinished: () -> Unit) {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Image(
-                painter = painterResource(id = R.drawable.tasfia_pose_chibi),
-                contentDescription = "TASFIA AI emblem",
+                painter = painterResource(id = R.drawable.tasfiya_logo),
+                contentDescription = "Tasfiya Ai logo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(148.dp)
+                    .size(164.dp)
                     .scale(pulse)
-                    .clip(CircleShape)
-                    .border(2.5.dp, Color(0xFF38BDF8), CircleShape)
+                    .clip(RoundedCornerShape(36.dp))
+                    .border(2.5.dp, Color(0xFFA855F7), RoundedCornerShape(36.dp))
             )
             Text(
-                text = "TASFIA AI",
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp),
+                text = "Tasfiya Ai",
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp),
                 color = Color.White
             )
             Text(
@@ -118,8 +118,8 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(0) }
     val slides = listOf(
         Triple(
-            R.drawable.tasfia_avatar_wave,
-            "Meet TASFIA AI",
+            R.drawable.tasfiya_logo,
+            "Meet Tasfiya Ai",
             "Your friendly animated female companion supporting Bengali, English, and Hindi voice & chat."
         ),
         Triple(
@@ -130,7 +130,7 @@ fun OnboardingScreen(
         Triple(
             R.drawable.taspiya_home_hero,
             "Vision, Voice & Phone Helper",
-            "Use live CameraX Vision, wake/sleep commands (\"Hey Tasfia\" / \"Sleep Tasfia\"), reminders, memory, and official Android controls."
+            "Use live CameraX Vision, wake/sleep commands (\"Hey Tasfiya\" / \"Sleep Tasfiya\"), reminders, memory, and official Android controls."
         )
     )
     val (imgRes, title, body) = slides[step]
@@ -197,7 +197,7 @@ fun OnboardingScreen(
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("onboarding_next_btn")
             ) {
-                Text(if (step < slides.lastIndex) "Next" else "Start Using TASFIA AI")
+                Text(if (step < slides.lastIndex) "Next" else "Start Using Tasfiya Ai")
             }
             if (step == slides.lastIndex) {
                 OutlinedButton(

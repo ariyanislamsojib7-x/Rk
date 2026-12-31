@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.util.Log
 import kotlinx.coroutines.CancellationException
@@ -49,7 +48,7 @@ class DirectAudioRecorder {
 
     @SuppressLint("MissingPermission")
     fun startRecording(
-        silenceTimeoutMs: Long = 580L,
+        silenceTimeoutMs: Long = 380L,
         maxDurationMs: Long = 45_000L,
         noSpeechTimeoutMs: Long = 12_000L,
         onWavReady: (ByteArray) -> Unit,
@@ -81,13 +80,6 @@ class DirectAudioRecorder {
                 runCatching { record.release() }
                 onError("Microphone initialization failed.")
                 return@launch
-            }
-
-            var ns: NoiseSuppressor? = null
-            runCatching {
-                if (NoiseSuppressor.isAvailable()) {
-                    ns = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
-                }
             }
 
             activeRecord = record
@@ -173,7 +165,6 @@ class DirectAudioRecorder {
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Audio recording failed.")
             } finally {
-                runCatching { ns?.release() }
                 runCatching { record.stop() }
                 runCatching { record.release() }
                 if (activeRecord === record) activeRecord = null

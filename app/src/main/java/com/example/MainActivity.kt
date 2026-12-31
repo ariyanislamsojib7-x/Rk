@@ -911,7 +911,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     title = appStrings.privacyTitle,
                     subtitle = appStrings.privacySubtitle,
                     sections = listOf(
-                        "No Secret Recording" to "TASFIA AI never secretly records audio. Background listening runs only when you enable it and displays a persistent Android foreground notification.",
+                        "No Secret Recording" to "Tasfiya Ai never secretly records audio. Background listening runs only when you enable it and displays a persistent Android foreground notification.",
                         "Zero Broad Storage Access" to "Photos, PDFs, ZIPs, and APKs are opened strictly through Android's official system pickers (Photo Picker & SAF).",
                         "API Keys Stay Private" to "Optional ElevenLabs, Groq, and GitHub tokens are stored only on your device in DataStore and never hardcoded or shared.",
                         "Protected System Screens" to "Accessibility helper never reads passwords, OTPs, banking PINs, or payment confirmation dialogs."
@@ -935,7 +935,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     title = appStrings.aboutTitle,
                     subtitle = appStrings.aboutSubtitle,
                     sections = listOf(
-                        "Application Identity" to "TASFIA AI — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
+                        "Application Identity" to "Tasfiya Ai — Animated 8-Pose Virtual Assistant for Bengali, English, Arabic, Hindi, and Nepali.",
                         "Device Diagnostics" to "${telemetry.androidVersion}\nNetwork: ${telemetry.networkType}\nBattery: ${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Discharging"})\nRAM: ${"%.1f".format(telemetry.availableRamGb)} / ${"%.1f".format(telemetry.totalRamGb)} GB",
                         "Services Status" to "Gemini API Key: ${if (settings.customGeminiKey.isNotBlank() && settings.geminiKeyVerified) "Verified (${settings.geminiModelId})" else "Not Verified"}\nAccessibility: ${if (accessibilityConnected) "Connected" else "Off"}\nNotifications: ${if (notificationAccessConnected) "Connected" else "Off"}\nForeground Mic: ${if (foregroundServiceRunning) "Active" else "Standby"}\nActive Voice: $activeVoiceLabel"
                     ),

@@ -369,7 +369,7 @@ fun BuilderScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Ask Taspiya Ai to generate any Termux command (Python, Git, Node.js, ffmpeg, automation scripts, APK prep) in বাংলা or English.",
+                        "Ask Tasfiya Ai to generate any Termux command (Python, Git, Node.js, ffmpeg, automation scripts, APK prep) in বাংলা or English.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

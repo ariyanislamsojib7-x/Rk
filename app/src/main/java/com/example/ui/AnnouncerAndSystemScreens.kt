@@ -198,7 +198,7 @@ fun MessagesCallsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Notification Access Needed", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                         Text(
-                            "Enable Notification Access so Taspiya Ai can announce messages (OTP codes stay hidden).",
+                            "Enable Notification Access so Tasfiya Ai can announce messages (OTP codes stay hidden).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

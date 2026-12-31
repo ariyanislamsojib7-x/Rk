@@ -324,7 +324,7 @@ private fun NotificationHistoryTab(
     if (!connected) {
         GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = StatusAmber.copy(alpha = 0.55f)) {
             Text("Notification Access Required", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-            Text("Enable Notification Access so TASFIA AI can keep your private searchable notification log (OTPs are always redacted).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Enable Notification Access so Tasfiya Ai can keep your private searchable notification log (OTPs are always redacted).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Open Notification Settings")

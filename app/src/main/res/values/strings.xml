@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">TASFIA AI</string>
-    <string name="accessibility_service_label">TASFIA AI Screen &amp; Control Assistant</string>
-    <string name="accessibility_service_description">Optional user-authorized screen reading and navigation helper for TASFIA AI. Reads visible text and taps authorized controls only when you ask. Never bypasses passwords, OTPs, CAPTCHAs, or payments.</string>
-    <string name="notification_listener_label">TASFIA AI Notification Reader</string>
-    <string name="fgs_channel_name">TASFIA AI Active Listening</string>
-    <string name="fgs_channel_description">Persistent indicator shown whenever TASFIA AI wake-word or hands-free listening is active. Never records secretly.</string>
+    <string name="app_name">Tasfiya Ai</string>
+    <string name="accessibility_service_label">Tasfiya Ai Screen &amp; Control Assistant</string>
+    <string name="accessibility_service_description">Optional user-authorized screen reading and navigation helper for Tasfiya Ai. Reads visible text and taps authorized controls only when you ask. Never bypasses passwords, OTPs, CAPTCHAs, or payments.</string>
+    <string name="notification_listener_label">Tasfiya Ai Notification Reader</string>
+    <string name="fgs_channel_name">Tasfiya Ai Active Listening</string>
+    <string name="fgs_channel_description">Persistent indicator shown whenever Tasfiya Ai wake-word or hands-free listening is active. Never records secretly.</string>
     <string name="fgs_notification_title">%1$s is listening</string>
-    <string name="fgs_notification_text">%1$s • Say \"Hey Tasfia\" or \"Sleep Tasfia\" • Tap to open</string>
+    <string name="fgs_notification_text">%1$s • Say \"Hey Tasfiya\" or \"Sleep Tasfiya\" • Tap to open</string>
     <string name="fgs_action_stop">Stop Listening</string>
     <string name="nav_core">Chat</string>
     <string name="nav_history">History</string>

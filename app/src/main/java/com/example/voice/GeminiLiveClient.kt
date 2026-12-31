@@ -139,6 +139,24 @@ class GeminiLiveClient {
     @Volatile
     private var cachedLiveModels: List<String> = emptyList()
 
+    @Volatile
+    private var cachedWorkingModel: String = ""
+
+    @Volatile
+    private var cachedWorkingIncludeTools: Boolean = true
+
+    @Volatile
+    private var cachedWorkingIncludeVadPadding: Boolean = true
+
+    @Volatile
+    private var cachedWorkingIncludeThinkingZero: Boolean = true
+
+    // True local barge-in guard: cuts old assistant playback in <20ms AND drops stale in-flight packets!
+    private val suppressStaleModelAudio = AtomicBoolean(false)
+
+    @Volatile
+    private var bargeInTriggeredAtMs = 0L
+
     private val pcmOutQueue = LinkedBlockingQueue<ByteArray>()
     private val userTurnBuffer = StringBuilder()
     private val modelTurnBuffer = StringBuilder()
@@ -163,6 +181,8 @@ class GeminiLiveClient {
         this.listener = listener
         closing.set(false)
         setupComplete.set(false)
+        suppressStaleModelAudio.set(false)
+        bargeInTriggeredAtMs = 0L
         userTurnBuffer.setLength(0)
         modelTurnBuffer.setLength(0)
         _liveCaption.value = ""
@@ -177,16 +197,25 @@ class GeminiLiveClient {
                 listener.onFallbackNeeded("No Live model enabled for this API key.")
                 return@launch
             }
+            // Start straight with the last known winning model & config so reconnects are instant!
+            val orderedModels = if (cachedLiveKey == cleanKey && cachedWorkingModel.isNotBlank() && models.contains(cachedWorkingModel)) {
+                listOf(cachedWorkingModel) + models.filter { it != cachedWorkingModel }
+            } else {
+                models
+            }
+            val useTools = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeTools else true
+            val usePad = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeVadPadding else true
+            val useThink0 = if (cachedWorkingModel.isNotBlank() && cachedLiveKey == cleanKey) cachedWorkingIncludeThinkingZero else true
             connectToLiveModel(
                 cleanKey,
-                models,
+                orderedModels,
                 0,
                 safeVoice,
                 systemInstruction,
                 toolsJson,
-                includeTools = true,
-                includeVadPadding = true,
-                includeThinkingZero = true
+                includeTools = useTools,
+                includeVadPadding = usePad,
+                includeThinkingZero = useThink0
             )
         }
     }
@@ -307,9 +336,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 180)
+                                put("prefixPaddingMs", 120)
                             }
-                            put("silenceDurationMs", 240)
+                            put("silenceDurationMs", 180)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -324,6 +353,11 @@ class GeminiLiveClient {
                 handleServerJson(text) {
                     if (!didCompleteSetup) {
                         didCompleteSetup = true
+                        cachedLiveKey = apiKey
+                        cachedWorkingModel = modelId
+                        cachedWorkingIncludeTools = includeTools
+                        cachedWorkingIncludeVadPadding = includeVadPadding
+                        cachedWorkingIncludeThinkingZero = includeThinkingZero
                         setupComplete.set(true)
                         startAudioPipeline(ws)
                         listener?.onReady()
@@ -335,6 +369,11 @@ class GeminiLiveClient {
                 handleServerJson(bytes.utf8()) {
                     if (!didCompleteSetup) {
                         didCompleteSetup = true
+                        cachedLiveKey = apiKey
+                        cachedWorkingModel = modelId
+                        cachedWorkingIncludeTools = includeTools
+                        cachedWorkingIncludeVadPadding = includeVadPadding
+                        cachedWorkingIncludeThinkingZero = includeThinkingZero
                         setupComplete.set(true)
                         startAudioPipeline(ws)
                         listener?.onReady()
@@ -410,11 +449,14 @@ class GeminiLiveClient {
         val serverContent = root.optJSONObject("serverContent") ?: return
 
         if (serverContent.optBoolean("interrupted", false)) {
+            suppressStaleModelAudio.set(false)
             flushPlayback()
             modelTurnBuffer.setLength(0)
         }
 
         serverContent.optJSONObject("inputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let { chunk ->
+            // User's new speech is actively recognized by the server -> ready for the brand-new reply!
+            suppressStaleModelAudio.set(false)
             userTurnBuffer.append(chunk)
             val txt = userTurnBuffer.toString().trim()
             if (txt.isNotEmpty()) {
@@ -424,32 +466,38 @@ class GeminiLiveClient {
         }
 
         serverContent.optJSONObject("outputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let { chunk ->
-            modelTurnBuffer.append(chunk)
-            val txt = modelTurnBuffer.toString().trim()
-            if (txt.isNotEmpty()) {
-                _liveCaption.value = txt
-                listener?.onAssistantTranscriptUpdate(txt)
+            if (!shouldDropStaleAudio()) {
+                modelTurnBuffer.append(chunk)
+                val txt = modelTurnBuffer.toString().trim()
+                if (txt.isNotEmpty()) {
+                    _liveCaption.value = txt
+                    listener?.onAssistantTranscriptUpdate(txt)
+                }
             }
         }
 
         val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
         if (parts != null) {
-            for (i in 0 until parts.length()) {
-                val p = parts.optJSONObject(i) ?: continue
-                val inline = p.optJSONObject("inlineData") ?: continue
-                val mime = inline.optString("mimeType", "")
-                if (mime.startsWith("audio/pcm", ignoreCase = true) || mime.isEmpty()) {
-                    val b64 = inline.optString("data", "")
-                    if (b64.isNotBlank()) {
-                        val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
-                        if (pcm != null && pcm.isNotEmpty()) {
-                            serverTurnComplete.set(false)
-                            lastPlaybackByteTimeMs = System.currentTimeMillis()
-                            if (!_isSpeaking.value) {
-                                _isSpeaking.value = true
-                                listener?.onAssistantSpeakingChanged(true)
+            if (shouldDropStaleAudio()) {
+                // Skip trailing audio packets from the turn the user just interrupted!
+            } else {
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    val inline = p.optJSONObject("inlineData") ?: continue
+                    val mime = inline.optString("mimeType", "")
+                    if (mime.startsWith("audio/pcm", ignoreCase = true) || mime.isEmpty()) {
+                        val b64 = inline.optString("data", "")
+                        if (b64.isNotBlank()) {
+                            val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                            if (pcm != null && pcm.isNotEmpty()) {
+                                serverTurnComplete.set(false)
+                                lastPlaybackByteTimeMs = System.currentTimeMillis()
+                                if (!_isSpeaking.value) {
+                                    _isSpeaking.value = true
+                                    listener?.onAssistantSpeakingChanged(true)
+                                }
+                                pcmOutQueue.offer(pcm)
                             }
-                            pcmOutQueue.offer(pcm)
                         }
                     }
                 }
@@ -457,15 +505,27 @@ class GeminiLiveClient {
         }
 
         if (serverContent.optBoolean("turnComplete", false)) {
+            val wasSuppressed = suppressStaleModelAudio.getAndSet(false)
             serverTurnComplete.set(true)
             val uTxt = userTurnBuffer.toString().trim()
-            val aTxt = modelTurnBuffer.toString().trim()
+            val aTxt = if (wasSuppressed) "" else modelTurnBuffer.toString().trim()
             userTurnBuffer.setLength(0)
             modelTurnBuffer.setLength(0)
             if (uTxt.isNotEmpty() || aTxt.isNotEmpty()) {
                 listener?.onTurnComplete(uTxt, aTxt)
             }
         }
+    }
+
+    private fun shouldDropStaleAudio(): Boolean {
+        if (!suppressStaleModelAudio.get()) return false
+        val elapsed = System.currentTimeMillis() - bargeInTriggeredAtMs
+        if (elapsed > 380L) {
+            // Enough time passed for the server to switch to the user's new turn.
+            suppressStaleModelAudio.set(false)
+            return false
+        }
+        return true
     }
 
     fun sendToolResponses(responses: List<LiveToolResponse>) {
@@ -527,7 +587,9 @@ class GeminiLiveClient {
             Log.i(TAG, "Gemini Live mic started (20ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
+            val preBargeInRing = ArrayDeque<ByteArray>(4) // Keep last 80ms of audio so first syllable of barge-in is sent immediately
             var consecutiveZeroReads = 0
+            var consecutiveBargeInFrames = 0
             var recoveryAttempted = false
             try {
                 record.startRecording()
@@ -575,13 +637,46 @@ class GeminiLiveClient {
                         consecutiveZeroReads = 0
                     }
 
-                    // NEVER drop frames when assistant is not actively speaking!
-                    // Even during active playback without hardware AEC, allow soft/normal speech barge-in (>= 480 RMS).
-                    if (!hasHardwareAec && _isSpeaking.value && rms < 480.0) {
-                        continue
+                    val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+
+                    // Instant local BARGE-IN: stop speaking in <20ms the moment the user interrupts!
+                    if (_isSpeaking.value) {
+                        preBargeInRing.addLast(chunk)
+                        if (preBargeInRing.size > 4) preBargeInRing.removeFirst()
+
+                        val bargeInThreshold = if (hasHardwareAec) 320.0 else 620.0
+                        val neededFrames = if (hasHardwareAec) 2 else 3
+                        if (rms >= bargeInThreshold) {
+                            consecutiveBargeInFrames++
+                            if (consecutiveBargeInFrames >= neededFrames) {
+                                consecutiveBargeInFrames = 0
+                                bargeInTriggeredAtMs = System.currentTimeMillis()
+                                suppressStaleModelAudio.set(true)
+                                modelTurnBuffer.setLength(0)
+                                flushPlayback()
+                                Log.i(TAG, "Instant barge-in triggered (rms=${rms.toInt()}, hwAec=$hasHardwareAec) — listening immediately!")
+                                // Flush the last 80ms of speech so Gemini catches the opening syllable cleanly
+                                while (preBargeInRing.isNotEmpty()) {
+                                    val pre = preBargeInRing.removeFirst()
+                                    val preB64 = Base64.encodeToString(pre, Base64.NO_WRAP)
+                                    val preMsg = """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$preB64"}]}}"""
+                                    ws.send(preMsg)
+                                }
+                                continue
+                            }
+                        } else {
+                            consecutiveBargeInFrames = 0
+                        }
+
+                        // Still stream audio when hardware AEC is active; without AEC skip soft echo so speaker doesn't self-interrupt.
+                        if (!hasHardwareAec && rms < 480.0) {
+                            continue
+                        }
+                    } else {
+                        consecutiveBargeInFrames = 0
+                        preBargeInRing.clear()
                     }
 
-                    val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
                     val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
                     val msg = """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
                     val sent = ws.send(msg)
@@ -661,13 +756,13 @@ class GeminiLiveClient {
             try {
                 track.play()
                 while (isActive && !closing.get()) {
-                    val pcm = pcmOutQueue.poll(20, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(10, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
                         track.write(pcm, 0, pcm.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 25L) || elapsed > 90L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 20L) || elapsed > 75L
                         if (readyToReopen) {
                             _isSpeaking.value = false
                             listener?.onAssistantSpeakingChanged(false)

@@ -938,8 +938,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         lastWakeTimeMs = now
 
         val sleepPhrase = settings.value.sleepWord.trim().lowercase()
-        if (cleaned.lowercase().contains(sleepPhrase) || cleaned.lowercase().contains("sleep tasfia")) {
-            stopHandsFreeSession()
+        val lowerHeard = cleaned.lowercase()
+        if (lowerHeard.contains(sleepPhrase) || lowerHeard.contains("sleep tasfiya") || lowerHeard.contains("sleep tasfia")) {
+            stopHandsFreeSession(stopOverlay = false)
             _systemEvents.tryEmit(SystemEvent.ShowToast("${settings.value.assistantName} is now sleeping."))
             return
         }
@@ -1170,13 +1171,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             LanguageMode.AUTO -> "Understand Bengali, Banglish, English, Hindi, Arabic, and Nepali seamlessly. Respond in the exact same language the user spoke (prefer natural Bengali for Bengali/Banglish speech)."
         }
         val sysPrompt = buildString {
-            append("You are ${s.assistantName}, ${s.ownerName}'s loyal female AI voice assistant. ")
-            append("Always speak in a warm natural female voice. $langInstruction ")
-            append("Reply IMMEDIATELY in 1 short crisp sentence—zero preamble. ")
-            append("Use your declared tools immediately for ALL phone control: Settings sub-screens, quick_settings_toggle (Wi-Fi/Bluetooth/Hotspot/Data/Airplane/Dark Mode/Location), screen_toggle_switch, read_screen_text, apps, Play Store, flashlight/volume/brightness/ringer/auto-rotate, tap/scroll/type/enter, screenshot, lock, Downloads/APK install, calls, WhatsApp/SMS/email, YouTube/Google, alarms/timers, battery. ")
+            append("You are ${s.assistantName} (Tasfiya Ai), ${s.ownerName}'s loyal female AI voice assistant. ")
+            append("Speak ONLY in a warm natural female voice. $langInstruction ")
+            append("CRITICAL: Start speaking your answer INSTANTLY in 1 short crisp sentence—zero delay, zero filler. If the user interrupts you while speaking, stop immediately and answer the NEW message right away. ")
+            append("For normal conversation/questions, answer directly in voice WITHOUT calling any tool. ")
+            append("Call a tool ONLY when asked to control the phone (Settings, quick_settings_toggle, screen_toggle_switch, read_screen_text, apps, Play Store, flashlight/volume/brightness/ringer/auto-rotate, tap/scroll/type/enter, screenshot, lock, Downloads/APK, calls, WhatsApp/SMS/email, YouTube/Google, alarms/timers, battery). ")
             append("Personality: ${s.personalityMode.promptHint} ")
             if (s.customInstructions.isNotBlank()) {
-                append(s.customInstructions.take(220))
+                append(s.customInstructions.take(200))
             }
         }
         val femaleVoice = com.example.data.sanitizeFemaleGeminiVoice(

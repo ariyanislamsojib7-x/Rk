@@ -423,7 +423,7 @@ val EnglishStrings = AppStrings(
     apiKeySubtitle = "Connect Gemini API directly (No Firebase)",
     geminiApiKeyTitle = "Gemini API Key",
     apiKeyVerifiedDescPrefix = "Verified & connected with auto-detected model:",
-    apiKeyUnverifiedDesc = "Paste your valid Gemini API key. TASFIA AI auto-detects every model enabled for your key (Flash, Pro, Thinking, TTS) and rejects invalid keys.",
+    apiKeyUnverifiedDesc = "Paste your valid Gemini API key. Tasfiya Ai auto-detects every model enabled for your key (Flash, Pro, Thinking, TTS) and rejects invalid keys.",
     pasteApiKeyHint = "Paste Gemini API key (AIza...)",
     saveAndConnect = "Save & Connect",
     testKey = "Test Key",
@@ -442,7 +442,7 @@ val EnglishStrings = AppStrings(
     saveInstructions = "Save Instructions",
 
     allSettingsTitle = "All Settings",
-    allSettingsSubtitle = "21 categories • TASFIA AI Control Center",
+    allSettingsSubtitle = "21 categories • Tasfiya Ai Control Center",
     themeAppearanceTitle = "Theme Appearance (Dark / Light)",
     hub1Title = "1. General Settings",
     hub1Sub = "Assistant name, owner name & instructions",
@@ -473,7 +473,7 @@ val EnglishStrings = AppStrings(
     hub18Title = "18. Performance Settings",
     hub19Title = "19. License Management",
     hub19Sub = "Open-source & Android SDK notices",
-    hub20Title = "20. About TASFIA AI",
+    hub20Title = "20. About Tasfiya Ai",
     hub20Sub = "Version 6.0 • Animated Companion",
     hub21Title = "21. Application Diagnostics",
 
@@ -520,7 +520,7 @@ val EnglishStrings = AppStrings(
     cameraVisionTitle = "Camera Vision AI",
     cameraVisionSubtitle = "Live CameraX + Gemini Multimodal OCR & Analysis",
     cameraPermNeededTitle = "Camera Permission Needed",
-    cameraPermNeededDesc = "TASFIA AI uses your camera only when you open Camera Vision to describe objects, read text (OCR), or answer visual questions.",
+    cameraPermNeededDesc = "Tasfiya Ai uses your camera only when you open Camera Vision to describe objects, read text (OCR), or answer visual questions.",
     allowCamera = "Allow Camera",
     pickPhoto = "Pick Photo",
 
@@ -549,7 +549,7 @@ val EnglishStrings = AppStrings(
     licenseTitle = "License Management",
     licenseSubtitle = "Third-party libraries & SDK notices",
     aboutTitle = "About & Diagnostics",
-    aboutSubtitle = "TASFIA AI v6.0 • System Health"
+    aboutSubtitle = "Tasfiya Ai v6.0 • System Health"
 )
 
 val BengaliStrings = AppStrings(
@@ -688,7 +688,7 @@ val BengaliStrings = AppStrings(
     apiKeySubtitle = "সরাসরি Gemini API কানেক্ট করুন (Firebase ছাড়া)",
     geminiApiKeyTitle = "Gemini এপিআই কি",
     apiKeyVerifiedDescPrefix = "যাচাইকৃত ও কানেক্টেড মডেল:",
-    apiKeyUnverifiedDesc = "আপনার সঠিক Gemini API Key পেস্ট করুন। TASFIA AI অটো-ডিটেক্ট করে আপনার কি-এর সব মডেল (Flash, Pro, Thinking, TTS) কানেক্ট করবে এবং ভুল কি বাতিল করবে।",
+    apiKeyUnverifiedDesc = "আপনার সঠিক Gemini API Key পেস্ট করুন। Tasfiya Ai অটো-ডিটেক্ট করে আপনার কি-এর সব মডেল (Flash, Pro, Thinking, TTS) কানেক্ট করবে এবং ভুল কি বাতিল করবে।",
     pasteApiKeyHint = "Gemini API key পেস্ট করুন (AIza...)",
     saveAndConnect = "সেভ ও কানেক্ট",
     testKey = "কি টেস্ট করুন",
@@ -814,7 +814,7 @@ val BengaliStrings = AppStrings(
     licenseTitle = "লাইসেন্স ম্যানেজমেন্ট",
     licenseSubtitle = "থার্ড-পার্টি লাইব্রেরি ও SDK তথ্য",
     aboutTitle = "পরিচিতি ও ডায়াগনস্টিকস",
-    aboutSubtitle = "TASFIA AI v6.0 • সিস্টেম তথ্য"
+    aboutSubtitle = "Tasfiya Ai v6.0 • সিস্টেম তথ্য"
 )
 
 val HindiStrings = EnglishStrings.copy(

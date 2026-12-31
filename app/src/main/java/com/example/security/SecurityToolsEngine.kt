@@ -320,7 +320,7 @@ object SecurityToolsEngine {
                 advice = if (devEnabled) "Keep Developer Options off for daily security." else "Standard consumer security posture active."
             ),
             DevicePostureItem(
-                title = "Unknown App Installs (TASFIA AI)",
+                title = "Unknown App Installs (Tasfiya Ai)",
                 status = if (canInstallUnknown) "Allowed" else "Blocked",
                 passed = !canInstallUnknown,
                 advice = if (canInstallUnknown) "Only install APKs built from trusted repos." else "Sideloading blocked until explicitly allowed."
