@@ -153,15 +153,15 @@ fun TaspiyaDrawerContent(
                     } else {
                         R.drawable.tasfiya_logo
                     }
-                    val isCustomPhoto = photoFile != null && photoFile.exists()
                     AsyncImage(
                         model = avatarModel,
                         contentDescription = "Tasfiya Ai logo",
-                        contentScale = if (isCustomPhoto) ContentScale.Crop else ContentScale.Fit,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
                         modifier = Modifier
                             .size(62.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF010100))
+                            .background(Color(0xFF240176))
                             .clickable { onNavigate(TaspiyaScreen.PROFILE) }
                     )
                     Spacer(Modifier.width(14.dp))

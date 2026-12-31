@@ -756,12 +756,12 @@ class GeminiLiveClient {
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecordWithFallback(bufferSize: Int, startIndex: Int = 0): AudioRecord? {
-        // VOICE_COMMUNICATION activates native hardware AcousticEchoCanceler & NoiseSuppressor
-        // so speaker output doesn't bleed back into the mic and stutter/interrupt replies!
+        // VOICE_RECOGNITION stays out of quiet earpiece call mode so replies blast at 100% loudspeaker volume!
+        // We still attach hardware AcousticEchoCanceler & NoiseSuppressor directly to the audio session below.
         val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
         )
         for (offset in sources.indices) {
             val src = sources[(startIndex + offset) % sources.size]
@@ -797,7 +797,7 @@ class GeminiLiveClient {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -811,6 +811,7 @@ class GeminiLiveClient {
                 .setBufferSizeInBytes(smoothBufSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
             audioTrack = track
             try {
                 track.play()
@@ -828,7 +829,8 @@ class GeminiLiveClient {
                     if (pcm != null) {
                         if (flushRequested.get()) continue
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
-                        track.write(pcm, 0, pcm.size)
+                        val boosted = boostPcmGain(pcm, 1.30f)
+                        track.write(boosted, 0, boosted.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
                         val readyToReopen = (serverTurnComplete.get() && elapsed > 220L) || elapsed > 1400L
@@ -851,6 +853,21 @@ class GeminiLiveClient {
                 if (audioTrack === track) audioTrack = null
             }
         }
+    }
+
+    private fun boostPcmGain(pcm: ByteArray, gain: Float): ByteArray {
+        val out = ByteArray(pcm.size)
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort().toInt()
+            val amplified = (sample * gain).toInt().coerceIn(-32768, 32767)
+            out[i] = (amplified and 0xFF).toByte()
+            out[i + 1] = ((amplified shr 8) and 0xFF).toByte()
+            i += 2
+        }
+        return out
     }
 
     private fun flushPlayback() {

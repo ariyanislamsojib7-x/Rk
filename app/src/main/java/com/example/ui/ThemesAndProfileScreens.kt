@@ -275,7 +275,7 @@ fun ProfileScreen(
     val avatarModel: Any = if (hasCustomPhoto && photoFile != null) {
         Uri.fromFile(photoFile)
     } else {
-        R.drawable.taspiya_home_hero
+        avatarDrawableRes(settings.characterAvatar)
     }
 
     Column(
@@ -301,8 +301,9 @@ fun ProfileScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(104.dp)
+                        .size(136.dp)
                         .clip(CircleShape)
+                        .background(Color(0xFF1A0A3A))
                         .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
                         .clickable(onClick = onPickPhoto)
                         .testTag("profile_avatar_preview")
@@ -310,7 +311,8 @@ fun ProfileScreen(
                     AsyncImage(
                         model = avatarModel,
                         contentDescription = "Profile photo",
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

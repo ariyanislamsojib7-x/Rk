@@ -105,10 +105,11 @@ class ElevenLabsTtsPlayer(private val context: Context) {
                 val player = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
+                    setVolume(1.0f, 1.0f)
                     setDataSource(mp3File.absolutePath)
                     setOnPreparedListener {
                         if (!cancelled) {

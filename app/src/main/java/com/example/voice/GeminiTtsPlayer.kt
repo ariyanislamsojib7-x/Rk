@@ -318,10 +318,11 @@ class GeminiTtsPlayer {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(2048)
 
-        val trackBuilder = AudioTrack.Builder()
+        val smoothBuf = (minBuf * 3).coerceAtLeast(12288)
+        val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -332,21 +333,31 @@ class GeminiTtsPlayer {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf.coerceAtLeast(pcmBytes.size.coerceAtMost(minBuf * 3)))
+            .setBufferSizeInBytes(smoothBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .build()
+        runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
+
+        val boosted = ByteArray(pcmBytes.size)
+        var idx = 0
+        while (idx + 1 < pcmBytes.size) {
+            val lo = pcmBytes[idx].toInt() and 0xFF
+            val hi = pcmBytes[idx + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort().toInt()
+            val amp = (sample * 1.25f).toInt().coerceIn(-32768, 32767)
+            boosted[idx] = (amp and 0xFF).toByte()
+            boosted[idx + 1] = ((amp shr 8) and 0xFF).toByte()
+            idx += 2
         }
-        val track = trackBuilder.build()
 
         activeTrack = track
         try {
             track.play()
             var offset = 0
-            val chunkSize = 1024
-            while (!cancelled && offset < pcmBytes.size) {
-                val count = (pcmBytes.size - offset).coerceAtMost(chunkSize)
-                val written = track.write(pcmBytes, offset, count)
+            val chunkSize = 2048
+            while (!cancelled && offset < boosted.size) {
+                val count = (boosted.size - offset).coerceAtMost(chunkSize)
+                val written = track.write(boosted, offset, count)
                 if (written <= 0) break
                 offset += written
             }
