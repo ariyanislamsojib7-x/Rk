@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.util.Base64
 import android.util.Log
@@ -41,7 +42,7 @@ import kotlin.math.sqrt
 private const val TAG = "GeminiLiveClient"
 private const val INPUT_SAMPLE_RATE = 16000
 private const val OUTPUT_SAMPLE_RATE = 24000
-private const val MIC_CHUNK_BYTES = 640 // 20ms ultra-low-latency 16kHz 16-bit mono PCM
+private const val MIC_CHUNK_BYTES = 1280 // 40ms smooth 16kHz 16-bit mono PCM (halves WS/GC overhead)
 
 /**
  * Full-duplex Google Gemini Live API client (BidiGenerateContent over WebSocket).
@@ -113,6 +114,9 @@ class GeminiLiveClient {
     private var aec: AcousticEchoCanceler? = null
 
     @Volatile
+    private var ns: NoiseSuppressor? = null
+
+    @Volatile
     private var audioTrack: AudioTrack? = null
 
     @Volatile
@@ -137,7 +141,12 @@ class GeminiLiveClient {
     private var lastPlaybackByteTimeMs = 0L
 
     @Volatile
+    private var speakingStartedAtMs = 0L
+
+    @Volatile
     private var serverTurnComplete = AtomicBoolean(false)
+
+    private val flushRequested = AtomicBoolean(false)
 
     @Volatile
     private var cachedLiveKey = ""
@@ -200,7 +209,10 @@ class GeminiLiveClient {
         readyWs = null
         preSetupQueue.clear()
         suppressStaleModelAudio.set(false)
+        flushRequested.set(false)
+        serverTurnComplete.set(false)
         bargeInTriggeredAtMs = 0L
+        speakingStartedAtMs = 0L
         userTurnBuffer.setLength(0)
         modelTurnBuffer.setLength(0)
         _liveCaption.value = ""
@@ -358,9 +370,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 80)
+                                put("prefixPaddingMs", 120)
                             }
-                            put("silenceDurationMs", 100)
+                            put("silenceDurationMs", 380)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -517,6 +529,7 @@ class GeminiLiveClient {
                                 serverTurnComplete.set(false)
                                 lastPlaybackByteTimeMs = System.currentTimeMillis()
                                 if (!_isSpeaking.value) {
+                                    speakingStartedAtMs = System.currentTimeMillis()
                                     _isSpeaking.value = true
                                     listener?.onAssistantSpeakingChanged(true)
                                 }
@@ -544,7 +557,7 @@ class GeminiLiveClient {
     private fun shouldDropStaleAudio(): Boolean {
         if (!suppressStaleModelAudio.get()) return false
         val elapsed = System.currentTimeMillis() - bargeInTriggeredAtMs
-        if (elapsed > 220L) {
+        if (elapsed > 350L) {
             // Enough time passed for the server to switch to the user's new turn.
             suppressStaleModelAudio.set(false)
             return false
@@ -593,9 +606,11 @@ class GeminiLiveClient {
             }
             var record: AudioRecord = initialRecord
 
-            fun attachAec(target: AudioRecord) {
+            fun attachAudioEffects(target: AudioRecord) {
                 runCatching { aec?.release() }
+                runCatching { ns?.release() }
                 aec = null
+                ns = null
                 hasHardwareAec = false
                 runCatching {
                     if (AcousticEchoCanceler.isAvailable()) {
@@ -603,14 +618,19 @@ class GeminiLiveClient {
                         hasHardwareAec = aec?.enabled == true
                     }
                 }
+                runCatching {
+                    if (NoiseSuppressor.isAvailable()) {
+                        ns = NoiseSuppressor.create(target.audioSessionId)?.apply { enabled = true }
+                    }
+                }
             }
 
             audioRecord = record
-            attachAec(record)
-            Log.i(TAG, "Gemini Live mic pre-warmed (20ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
+            attachAudioEffects(record)
+            Log.i(TAG, "Gemini Live mic ready (40ms 16kHz PCM, srcIdx=$sourceIndex, hardwareAEC=$hasHardwareAec)")
 
             val buffer = ByteArray(MIC_CHUNK_BYTES)
-            val preBargeInRing = ArrayDeque<ByteArray>(4) // Keep last 80ms of audio so first syllable of barge-in is sent immediately
+            val preBargeInRing = ArrayDeque<ByteArray>(5) // Keep last ~200ms so genuine barge-in keeps opening syllable
             var consecutiveZeroReads = 0
             var consecutiveBargeInFrames = 0
             var recoveryAttempted = false
@@ -651,7 +671,7 @@ class GeminiLiveClient {
                                 }
                                 record = replacement
                                 audioRecord = replacement
-                                attachAec(replacement)
+                                attachAudioEffects(replacement)
                                 runCatching { replacement.startRecording() }
                                 continue
                             }
@@ -678,14 +698,15 @@ class GeminiLiveClient {
                         if (!ws.send(qMsg)) break
                     }
 
-                    // Instant local BARGE-IN: stop speaking in <15ms the moment the user interrupts!
+                    // Reliable BARGE-IN with strong echo rejection so speaker playback NEVER chops up its own reply!
                     if (_isSpeaking.value) {
+                        val speakingElapsed = System.currentTimeMillis() - speakingStartedAtMs
                         preBargeInRing.addLast(chunk)
-                        if (preBargeInRing.size > 4) preBargeInRing.removeFirst()
+                        if (preBargeInRing.size > 5) preBargeInRing.removeFirst()
 
-                        val bargeInThreshold = if (hasHardwareAec) 300.0 else 580.0
-                        val neededFrames = if (hasHardwareAec) 2 else 3
-                        if (rms >= bargeInThreshold) {
+                        val bargeInThreshold = if (hasHardwareAec) 900.0 else 1900.0
+                        val neededFrames = if (hasHardwareAec) 5 else 6 // ~200-240ms sustained voice
+                        if (speakingElapsed > 350L && rms >= bargeInThreshold) {
                             consecutiveBargeInFrames++
                             if (consecutiveBargeInFrames >= neededFrames) {
                                 consecutiveBargeInFrames = 0
@@ -693,8 +714,7 @@ class GeminiLiveClient {
                                 suppressStaleModelAudio.set(true)
                                 modelTurnBuffer.setLength(0)
                                 flushPlayback()
-                                Log.i(TAG, "Instant barge-in triggered (rms=${rms.toInt()}, hwAec=$hasHardwareAec) — listening immediately!")
-                                // Flush the last 80ms of speech so Gemini catches the opening syllable cleanly
+                                Log.i(TAG, "Confirmed barge-in (rms=${rms.toInt()}, hwAec=$hasHardwareAec) — listening immediately!")
                                 while (preBargeInRing.isNotEmpty()) {
                                     val pre = preBargeInRing.removeFirst()
                                     val preB64 = Base64.encodeToString(pre, Base64.NO_WRAP)
@@ -707,8 +727,9 @@ class GeminiLiveClient {
                             consecutiveBargeInFrames = 0
                         }
 
-                        // Still stream audio when hardware AEC is active; without AEC skip soft echo so speaker doesn't self-interrupt.
-                        if (!hasHardwareAec && rms < 460.0) {
+                        // Gate echo aggressively while speaking so Gemini's server VAD does NOT self-interrupt mid-reply!
+                        val uplinkEchoFloor = if (hasHardwareAec) 650.0 else 1600.0
+                        if (rms < uplinkEchoFloor) {
                             continue
                         }
                     } else {
@@ -735,12 +756,12 @@ class GeminiLiveClient {
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecordWithFallback(bufferSize: Int, startIndex: Int = 0): AudioRecord? {
-        // VOICE_RECOGNITION gives flat, un-gated, high-sensitivity capture for short AND long sentences
-        // without the VOIP noise-gate swallowing opening Bengali syllables.
+        // VOICE_COMMUNICATION activates native hardware AcousticEchoCanceler & NoiseSuppressor
+        // so speaker output doesn't bleed back into the mic and stutter/interrupt replies!
         val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            MediaRecorder.AudioSource.MIC
         )
         for (offset in sources.indices) {
             val src = sources[(startIndex + offset) % sources.size]
@@ -769,12 +790,14 @@ class GeminiLiveClient {
                 OUTPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2400)
+            ).coerceAtLeast(4096)
+            // Generous ring buffer (~340ms+ at 24kHz 16-bit mono) prevents network jitter crackling & underruns
+            val smoothBufSize = (minBuf * 4).coerceAtLeast(16384)
 
-            val builder = AudioTrack.Builder()
+            val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -785,24 +808,32 @@ class GeminiLiveClient {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf)
+                .setBufferSizeInBytes(smoothBufSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            }
-            val track = builder.build()
+                .build()
             audioTrack = track
             try {
                 track.play()
                 while (isActive && !closing.get()) {
-                    val pcm = pcmOutQueue.poll(10, TimeUnit.MILLISECONDS)
+                    if (flushRequested.getAndSet(false)) {
+                        pcmOutQueue.clear()
+                        runCatching {
+                            track.pause()
+                            track.flush()
+                            if (!closing.get()) track.play()
+                        }
+                        continue
+                    }
+                    val pcm = pcmOutQueue.poll(15, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
+                        if (flushRequested.get()) continue
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
                         track.write(pcm, 0, pcm.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 15L) || elapsed > 110L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 220L) || elapsed > 1400L
                         if (readyToReopen) {
+                            serverTurnComplete.set(false)
                             _isSpeaking.value = false
                             listener?.onAssistantSpeakingChanged(false)
                         }
@@ -824,15 +855,12 @@ class GeminiLiveClient {
 
     private fun flushPlayback() {
         pcmOutQueue.clear()
-        audioTrack?.let { tr ->
-            runCatching {
-                tr.pause()
-                tr.flush()
-                tr.play()
-            }
+        flushRequested.set(true)
+        serverTurnComplete.set(false)
+        if (_isSpeaking.value) {
+            _isSpeaking.value = false
+            listener?.onAssistantSpeakingChanged(false)
         }
-        _isSpeaking.value = false
-        listener?.onAssistantSpeakingChanged(false)
     }
 
     fun sendTextMessage(text: String) {
@@ -869,6 +897,8 @@ class GeminiLiveClient {
     private fun releaseMic() {
         runCatching { aec?.release() }
         aec = null
+        runCatching { ns?.release() }
+        ns = null
         val rec = audioRecord
         audioRecord = null
         if (rec != null) {

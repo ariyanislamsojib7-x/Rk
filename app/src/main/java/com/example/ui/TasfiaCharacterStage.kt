@@ -2,8 +2,9 @@ package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -45,21 +46,22 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.ImageBitmap
 import com.example.R
 import com.example.data.AssistantSettings
 import com.example.data.CharacterAvatar
@@ -69,9 +71,9 @@ import com.example.tools.AssistantPhase
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 import kotlinx.coroutines.delay
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -123,54 +125,46 @@ fun poseAccentColor(pose: TasfiaPose): Color = when (pose) {
     TasfiaPose.SPECIAL -> Color(0xFFE879F9)
 }
 
-private data class EyeSpec(
-    val cx: Float, // normalized X (0..1) on 1024x1536 portrait
-    val cy: Float, // normalized Y (0..1) on 1024x1536 portrait
-    val w: Float,  // normalized width
-    val h: Float,  // normalized height
-    val tiltDeg: Float
-)
-
-private data class CharacterEyeProfile(
-    val leftEye: EyeSpec,
-    val rightEye: EyeSpec,
-    val skinLight: Color,
-    val skinCrease: Color,
-    val lashColor: Color
+private data class BlinkOverlaySpec(
+    val overlayRes: Int,
+    val cropXNorm: Float, // left offset / 1024
+    val cropYNorm: Float, // top offset / 1536
+    val cropWNorm: Float, // width / 1024
+    val cropHNorm: Float  // height / 1536
 )
 
 /**
- * Pixel-verified normalized eye coordinates for all four 1024x1536 portraits
- * so natural human eyelid blinking aligns accurately at every screen size.
+ * Exact feathered closed-eye portrait patch coordinates matching each 1024x1536 portrait
+ * so blinking preserves every wispy hair strand, blush tone, eyeshadow, and eyelash.
  */
-private fun eyeProfileFor(avatar: CharacterAvatar): CharacterEyeProfile = when (avatar) {
-    CharacterAvatar.MAIN_HERO -> CharacterEyeProfile(
-        leftEye = EyeSpec(cx = 0.440f, cy = 0.102f, w = 0.048f, h = 0.022f, tiltDeg = -18f),
-        rightEye = EyeSpec(cx = 0.502f, cy = 0.087f, w = 0.050f, h = 0.023f, tiltDeg = -18f),
-        skinLight = Color(0xFFFBE7EE),
-        skinCrease = Color(0xFFE0BEC9),
-        lashColor = Color(0xFF220E19)
+private fun blinkOverlayFor(avatar: CharacterAvatar): BlinkOverlaySpec = when (avatar) {
+    CharacterAvatar.MAIN_HERO -> BlinkOverlaySpec(
+        overlayRes = R.drawable.blink_overlay_hero,
+        cropXNorm = 300f / 1024f,
+        cropYNorm = 0f / 1536f,
+        cropWNorm = 360f / 1024f,
+        cropHNorm = 360f / 1536f
     )
-    CharacterAvatar.GAMER_GIRL -> CharacterEyeProfile(
-        leftEye = EyeSpec(cx = 0.467f, cy = 0.105f, w = 0.044f, h = 0.019f, tiltDeg = -19f),
-        rightEye = EyeSpec(cx = 0.518f, cy = 0.093f, w = 0.046f, h = 0.019f, tiltDeg = -19f),
-        skinLight = Color(0xFFFCEAF2),
-        skinCrease = Color(0xFFDDBAC8),
-        lashColor = Color(0xFF200D18)
+    CharacterAvatar.GAMER_GIRL -> BlinkOverlaySpec(
+        overlayRes = R.drawable.blink_overlay_gamer_girl,
+        cropXNorm = 320f / 1024f,
+        cropYNorm = 0f / 1536f,
+        cropWNorm = 360f / 1024f,
+        cropHNorm = 360f / 1536f
     )
-    CharacterAvatar.GAMING_LOVE -> CharacterEyeProfile(
-        leftEye = EyeSpec(cx = 0.425f, cy = 0.288f, w = 0.050f, h = 0.022f, tiltDeg = 12f),
-        rightEye = EyeSpec(cx = 0.502f, cy = 0.294f, w = 0.054f, h = 0.022f, tiltDeg = 10f),
-        skinLight = Color(0xFFFBE7EC),
-        skinCrease = Color(0xFFD6B2C0),
-        lashColor = Color(0xFF23101B)
+    CharacterAvatar.GAMING_LOVE -> BlinkOverlaySpec(
+        overlayRes = R.drawable.blink_overlay_gaming_love,
+        cropXNorm = 295f / 1024f,
+        cropYNorm = 270f / 1536f,
+        cropWNorm = 360f / 1024f,
+        cropHNorm = 360f / 1536f
     )
-    CharacterAvatar.GAMING_ZONE -> CharacterEyeProfile(
-        leftEye = EyeSpec(cx = 0.419f, cy = 0.181f, w = 0.049f, h = 0.021f, tiltDeg = -19f),
-        rightEye = EyeSpec(cx = 0.488f, cy = 0.167f, w = 0.052f, h = 0.021f, tiltDeg = -19f),
-        skinLight = Color(0xFFFCEAF2),
-        skinCrease = Color(0xFFDCBAC8),
-        lashColor = Color(0xFF22101A)
+    CharacterAvatar.GAMING_ZONE -> BlinkOverlaySpec(
+        overlayRes = R.drawable.blink_overlay_gaming_zone,
+        cropXNorm = 280f / 1024f,
+        cropYNorm = 90f / 1536f,
+        cropWNorm = 360f / 1024f,
+        cropHNorm = 360f / 1536f
     )
 }
 
@@ -207,25 +201,25 @@ fun TasfiaCharacterStage(
 ) {
     val accent = poseAccentColor(pose)
     val heroRes = avatarDrawableRes(settings.characterAvatar)
-    val eyeProfile = remember(settings.characterAvatar) { eyeProfileFor(settings.characterAvatar) }
+    val blinkSpec = remember(settings.characterAvatar) { blinkOverlayFor(settings.characterAvatar) }
+    val blinkBitmap = ImageBitmap.imageResource(id = blinkSpec.overlayRes)
     val fixedScale = settings.characterScale.coerceIn(0.75f, 1.25f)
 
-    // Natural human-like eyelid blink animation (0f = eyes open, 1f = eyes smoothly closed)
+    // Natural human-like blink timing (crisp close -> brief full shut -> smooth open, plus occasional double blink)
     val blinkProgress = remember { Animatable(0f) }
     LaunchedEffect(settings.characterAvatar) {
         blinkProgress.snapTo(0f)
         while (true) {
-            delay(Random.nextLong(2600L, 4400L))
-            // Natural quick close -> brief rest -> slightly softer open
-            blinkProgress.animateTo(1f, tween(durationMillis = 85, easing = FastOutSlowInEasing))
-            delay(40L)
-            blinkProgress.animateTo(0f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+            delay(Random.nextLong(2800L, 5200L))
+            blinkProgress.animateTo(1f, tween(durationMillis = 65, easing = FastOutLinearInEasing))
+            delay(55L)
+            blinkProgress.animateTo(0f, tween(durationMillis = 85, easing = LinearOutSlowInEasing))
             // ~22% chance of an authentic human double-blink
             if (Random.nextFloat() < 0.22f) {
-                delay(120L)
-                blinkProgress.animateTo(1f, tween(durationMillis = 80, easing = FastOutSlowInEasing))
-                delay(35L)
-                blinkProgress.animateTo(0f, tween(durationMillis = 115, easing = FastOutSlowInEasing))
+                delay(130L)
+                blinkProgress.animateTo(1f, tween(durationMillis = 60, easing = FastOutLinearInEasing))
+                delay(45L)
+                blinkProgress.animateTo(0f, tween(durationMillis = 80, easing = LinearOutSlowInEasing))
             }
         }
     }
@@ -285,9 +279,9 @@ fun TasfiaCharacterStage(
                         .clickable(onClick = onCharacterTap)
                 )
 
-                // Realistic eyelid blink overlay locked pixel-for-pixel to the 1024x1536 ContentScale.Fit rect
-                val closeFrac = blinkProgress.value
-                if (closeFrac > 0.01f) {
+                // Photorealistic closed-eye patch aligned pixel-for-pixel to the 1024x1536 ContentScale.Fit rect
+                val closeAlpha = blinkProgress.value.coerceIn(0f, 1f)
+                if (closeAlpha > 0.01f) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val imgAspect = 1024f / 1536f
                         val viewAspect = if (size.height > 0f) size.width / size.height else imgAspect
@@ -303,8 +297,17 @@ fun TasfiaCharacterStage(
                         val left = (size.width - drawW) * 0.5f
                         val top = (size.height - drawH) * 0.5f
 
-                        drawRealisticEyelid(left, top, drawW, drawH, eyeProfile.leftEye, eyeProfile, closeFrac)
-                        drawRealisticEyelid(left, top, drawW, drawH, eyeProfile.rightEye, eyeProfile, closeFrac)
+                        val dstX = (left + blinkSpec.cropXNorm * drawW).roundToInt()
+                        val dstY = (top + blinkSpec.cropYNorm * drawH).roundToInt()
+                        val dstW = (blinkSpec.cropWNorm * drawW).roundToInt().coerceAtLeast(1)
+                        val dstH = (blinkSpec.cropHNorm * drawH).roundToInt().coerceAtLeast(1)
+
+                        drawImage(
+                            image = blinkBitmap,
+                            dstOffset = IntOffset(dstX, dstY),
+                            dstSize = IntSize(dstW, dstH),
+                            alpha = closeAlpha
+                        )
                     }
                 }
             }
@@ -350,70 +353,6 @@ fun TasfiaCharacterStage(
                     )
                 }
             }
-        }
-    }
-}
-
-private fun DrawScope.drawRealisticEyelid(
-    offsetX: Float,
-    offsetY: Float,
-    drawW: Float,
-    drawH: Float,
-    eye: EyeSpec,
-    profile: CharacterEyeProfile,
-    closeFrac: Float
-) {
-    val cx = offsetX + eye.cx * drawW
-    val cy = offsetY + eye.cy * drawH
-    val eyeW = eye.w * drawW
-    val eyeH = eye.h * drawH
-    val lidHeight = eyeH * closeFrac.coerceIn(0f, 1.05f)
-    if (lidHeight < 0.5f) return
-
-    rotate(degrees = eye.tiltDeg, pivot = Offset(cx, cy)) {
-        val topY = cy - eyeH * 0.56f
-        val bottomY = topY + lidHeight * 1.12f
-
-        val lidPath = Path().apply {
-            moveTo(cx - eyeW * 0.58f, topY)
-            quadraticTo(cx, topY - eyeH * 0.14f, cx + eyeW * 0.58f, topY)
-            lineTo(cx + eyeW * 0.56f, bottomY - lidHeight * 0.16f)
-            // Soft curved lower eyelid closure edge
-            quadraticTo(cx, bottomY + eyeH * 0.16f * closeFrac, cx - eyeW * 0.56f, bottomY - lidHeight * 0.16f)
-            close()
-        }
-
-        drawPath(
-            path = lidPath,
-            brush = Brush.verticalGradient(
-                colors = listOf(profile.skinCrease.copy(alpha = 0.96f), profile.skinLight.copy(alpha = 0.98f)),
-                startY = topY,
-                endY = bottomY
-            )
-        )
-
-        // Subtle dark eyelash sweep moving down with the closing lid
-        val lashCurve = Path().apply {
-            moveTo(cx - eyeW * 0.54f, bottomY - lidHeight * 0.16f)
-            quadraticTo(cx, bottomY + eyeH * 0.18f * closeFrac, cx + eyeW * 0.54f, bottomY - lidHeight * 0.16f)
-        }
-        drawPath(
-            path = lashCurve,
-            color = profile.lashColor.copy(alpha = 0.85f * closeFrac.coerceIn(0.2f, 1f)),
-            style = Stroke(width = (eyeH * 0.14f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
-        )
-
-        // Very faint warm crease line near the top lid
-        if (closeFrac > 0.35f) {
-            val creasePath = Path().apply {
-                moveTo(cx - eyeW * 0.40f, topY + eyeH * 0.18f)
-                quadraticTo(cx, topY + eyeH * 0.06f, cx + eyeW * 0.40f, topY + eyeH * 0.18f)
-            }
-            drawPath(
-                path = creasePath,
-                color = profile.skinCrease.copy(alpha = 0.45f * closeFrac),
-                style = Stroke(width = (eyeH * 0.06f).coerceAtLeast(1f), cap = StrokeCap.Round)
-            )
         }
     }
 }
@@ -468,14 +407,14 @@ private fun AmbientButterfliesAndBubblesOverlay(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val tau = (PI * 2.0).toFloat()
+        val tau = (kotlin.math.PI * 2.0).toFloat()
 
         // 1. Soft translucent glowing bubbles drifting upward gently
         for (b in bubbles) {
             val progress = (b.yOffset + phase * b.speed) % 1f
             val y = h * (1.06f - progress * 1.16f)
             val x = w * b.xSeed + sin(progress * tau * 1.5f + b.xSeed * 12f) * b.wobble.dp.toPx()
-            val edgeFade = sin(progress * PI.toFloat()).coerceIn(0f, 1f)
+            val edgeFade = sin(progress * kotlin.math.PI.toFloat()).coerceIn(0f, 1f)
             val r = b.radiusDp.dp.toPx()
             val alpha = 0.24f * edgeFade
 
@@ -508,7 +447,7 @@ private fun AmbientButterfliesAndBubblesOverlay(
             val y = h * bf.yStart + cos(t * tau * 1.2f + idx * 2f) * (h * 0.045f)
             val wingSpan = bf.sizeDp.dp.toPx()
             val flap = 0.28f + 0.72f * abs(sin(phase * tau * bf.flapFreq + idx * 1.7f))
-            val alpha = (0.38f + 0.28f * sin(t * PI.toFloat())).coerceIn(0.18f, 0.66f)
+            val alpha = (0.38f + 0.28f * sin(t * kotlin.math.PI.toFloat())).coerceIn(0.18f, 0.66f)
             val tilt = sin(t * tau + idx) * 18f
 
             rotate(degrees = tilt, pivot = Offset(x, y)) {
