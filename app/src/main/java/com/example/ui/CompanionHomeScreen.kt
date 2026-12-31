@@ -149,7 +149,7 @@ fun CompanionHomeScreen(
     val activeTzId = liveWeather?.timezone?.takeIf { it.isNotBlank() } ?: settings.weatherTimezone.ifBlank { "Asia/Dhaka" }
     val activeTz = remember(activeTzId) { TimeZone.getTimeZone(activeTzId) }
     val timeStr = remember(nowMs, activeTzId) {
-        SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = activeTz }.format(Date(nowMs))
+        SimpleDateFormat("hh:mm a", Locale.US).apply { timeZone = activeTz }.format(Date(nowMs))
     }
     val dateStr = remember(nowMs, activeTzId) {
         SimpleDateFormat("EEE, MMM d", Locale.US).apply { timeZone = activeTz }.format(Date(nowMs))
@@ -358,7 +358,7 @@ fun CompanionHomeScreen(
                     settings = settings,
                     pose = livePose,
                     showMoodChip = true,
-                    onCharacterTap = onOpenBuilder
+                    onCharacterTap = null
                 )
 
                 if (screenSharing) {
@@ -455,7 +455,7 @@ fun CompanionHomeScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1.35f)
+                                modifier = Modifier.weight(1.18f)
                             ) {
                                 Icon(
                                     imageVector = if ((liveWeather?.condition ?: "").contains("Clear", true))
@@ -503,13 +503,13 @@ fun CompanionHomeScreen(
 
                             Column(
                                 horizontalAlignment = Alignment.End,
-                                modifier = Modifier.weight(0.95f)
+                                modifier = Modifier.weight(1.10f)
                             ) {
                                 Text(
                                 text = timeStr,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
+                                    fontSize = 18.sp,
                                     shadow = crispShadow
                                 ),
                                 color = Color.White,
@@ -855,7 +855,7 @@ private fun GlobalWeatherPickerDialog(
                         val active = city.name.equals(settings.weatherCity, ignoreCase = true) &&
                             city.country.equals(settings.weatherCountry, ignoreCase = true)
                         val cityTime = remember(city.timezone) {
-                            SimpleDateFormat("HH:mm", Locale.US).apply {
+                            SimpleDateFormat("hh:mm a", Locale.US).apply {
                                 timeZone = TimeZone.getTimeZone(city.timezone)
                             }.format(Date())
                         }

@@ -370,9 +370,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 80)
+                                put("prefixPaddingMs", 60)
                             }
-                            put("silenceDurationMs", 200)
+                            put("silenceDurationMs", 140)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -557,7 +557,7 @@ class GeminiLiveClient {
     private fun shouldDropStaleAudio(): Boolean {
         if (!suppressStaleModelAudio.get()) return false
         val elapsed = System.currentTimeMillis() - bargeInTriggeredAtMs
-        if (elapsed > 260L) {
+        if (elapsed > 240L) {
             // Enough time passed for the server to switch to the user's new turn.
             suppressStaleModelAudio.set(false)
             return false
@@ -706,7 +706,7 @@ class GeminiLiveClient {
 
                         val bargeInThreshold = if (hasHardwareAec) 900.0 else 1900.0
                         val neededFrames = if (hasHardwareAec) 5 else 6 // ~200-240ms sustained voice
-                        if (speakingElapsed > 260L && rms >= bargeInThreshold) {
+                        if (speakingElapsed > 240L && rms >= bargeInThreshold) {
                             consecutiveBargeInFrames++
                             if (consecutiveBargeInFrames >= neededFrames) {
                                 consecutiveBargeInFrames = 0

@@ -169,70 +169,57 @@ private fun blinkOverlayFor(avatar: CharacterAvatar): BlinkOverlaySpec = when (a
     )
 }
 
-private data class HairZone(
-    val cx: Float, // normalized 0..1 on 1024x1536 portrait
-    val cy: Float,
-    val rx: Float,
-    val ry: Float,
-    val dirBias: Float,   // +1 blows gently right, -1 blows gently left
-    val ampPx: Float,     // subtle breeze sway in 1024px portrait units (~6..11px ≈ 2..4dp on screen)
-    val freqMul: Float,   // gentle ripple variance per strand region
-    val phaseOffset: Float
+private data class HairOverlaySpec(
+    val overlayRes: Int,
+    val cropXNorm: Float, // left / 1024
+    val cropYNorm: Float, // top / 1536
+    val cropWNorm: Float, // width / 1024
+    val cropHNorm: Float, // height / 1536
+    val swayPx: Float,    // subtle wind ripple in 1024px portrait units (~4..6px ≈ 1.5..2.5dp)
+    val freqMul: Float
 )
 
-private data class HairBreezeSpec(
-    // Strict face/head/lips lock oval where displacement is ALWAYS 0.0f
-    val lockCx: Float,
-    val lockCy: Float,
-    val lockRx: Float,
-    val lockRy: Float,
-    val zones: List<HairZone>
-)
-
-private fun hairBreezeSpecFor(avatar: CharacterAvatar): HairBreezeSpec = when (avatar) {
-    CharacterAvatar.MAIN_HERO -> HairBreezeSpec(
-        lockCx = 0.47f, lockCy = 0.115f, lockRx = 0.105f, lockRy = 0.085f,
-        zones = listOf(
-            // Left long curly hair cascading over shoulder & arm
-            HairZone(cx = 0.34f, cy = 0.30f, rx = 0.095f, ry = 0.18f, dirBias = -1f, ampPx = 10f, freqMul = 1.0f, phaseOffset = 0.0f),
-            // Right wavy hair cascading over right shoulder
-            HairZone(cx = 0.62f, cy = 0.19f, rx = 0.085f, ry = 0.12f, dirBias = 1f, ampPx = 9f, freqMul = 1.15f, phaseOffset = 1.1f),
-            // Lower wispy hair ends near chest/left sleeve
-            HairZone(cx = 0.37f, cy = 0.43f, rx = 0.080f, ry = 0.09f, dirBias = -1f, ampPx = 8f, freqMul = 0.85f, phaseOffset = 2.0f)
-        )
+/**
+ * Pixel-masked dark-hair-strand-ONLY transparent PNG overlays matching each 1024x1536 portrait.
+ * Base portraits remain 100% FROZEN (0.0 px displacement on shoulders, body, clothes, face, lips,
+ * eyes, desk, monitor, cat, and room background).
+ */
+private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (avatar) {
+    CharacterAvatar.MAIN_HERO -> HairOverlaySpec(
+        overlayRes = R.drawable.hair_overlay_hero,
+        cropXNorm = 250f / 1024f,
+        cropYNorm = 90f / 1536f,
+        cropWNorm = 440f / 1024f,
+        cropHNorm = 560f / 1536f,
+        swayPx = 5.5f,
+        freqMul = 1.0f
     )
-    CharacterAvatar.GAMER_GIRL -> HairBreezeSpec(
-        lockCx = 0.50f, lockCy = 0.125f, lockRx = 0.095f, lockRy = 0.080f,
-        zones = listOf(
-            // Left flowing long hair down past shoulder & torso
-            HairZone(cx = 0.37f, cy = 0.27f, rx = 0.085f, ry = 0.16f, dirBias = -1f, ampPx = 9.5f, freqMul = 1.0f, phaseOffset = 0.3f),
-            // Right sweeping strands beside shoulder & hand
-            HairZone(cx = 0.64f, cy = 0.21f, rx = 0.085f, ry = 0.12f, dirBias = 1f, ampPx = 9.5f, freqMul = 1.2f, phaseOffset = 1.4f),
-            // Subtle upper-right fluttering lock
-            HairZone(cx = 0.62f, cy = 0.12f, rx = 0.065f, ry = 0.055f, dirBias = 1f, ampPx = 6f, freqMul = 1.3f, phaseOffset = 0.7f)
-        )
+    CharacterAvatar.GAMER_GIRL -> HairOverlaySpec(
+        overlayRes = R.drawable.hair_overlay_gamer_girl,
+        cropXNorm = 340f / 1024f,
+        cropYNorm = 75f / 1536f,
+        cropWNorm = 350f / 1024f,
+        cropHNorm = 465f / 1536f,
+        swayPx = 5.0f,
+        freqMul = 1.1f
     )
-    CharacterAvatar.GAMING_LOVE -> HairBreezeSpec(
-        lockCx = 0.47f, lockCy = 0.305f, lockRx = 0.105f, lockRy = 0.090f,
-        zones = listOf(
-            // Left wispy strands fluttering beside face & knee
-            HairZone(cx = 0.33f, cy = 0.39f, rx = 0.080f, ry = 0.17f, dirBias = -1f, ampPx = 9.5f, freqMul = 1.05f, phaseOffset = 0.0f),
-            // Right flowing ponytail waves behind shoulder & back
-            HairZone(cx = 0.68f, cy = 0.31f, rx = 0.125f, ry = 0.16f, dirBias = 1f, ampPx = 11.5f, freqMul = 0.95f, phaseOffset = 1.0f),
-            // Long lower tail tips behind elbow
-            HairZone(cx = 0.74f, cy = 0.50f, rx = 0.095f, ry = 0.13f, dirBias = 1f, ampPx = 10f, freqMul = 1.15f, phaseOffset = 2.2f)
-        )
+    CharacterAvatar.GAMING_LOVE -> HairOverlaySpec(
+        overlayRes = R.drawable.hair_overlay_gaming_love,
+        cropXNorm = 260f / 1024f,
+        cropYNorm = 210f / 1536f,
+        cropWNorm = 650f / 1024f,
+        cropHNorm = 730f / 1536f,
+        swayPx = 6.0f,
+        freqMul = 0.95f
     )
-    CharacterAvatar.GAMING_ZONE -> HairBreezeSpec(
-        lockCx = 0.46f, lockCy = 0.180f, lockRx = 0.098f, lockRy = 0.080f,
-        zones = listOf(
-            // Left long curly waterfall beside arm
-            HairZone(cx = 0.33f, cy = 0.34f, rx = 0.085f, ry = 0.20f, dirBias = -1f, ampPx = 10.5f, freqMul = 1.0f, phaseOffset = 0.2f),
-            // Right airy hair strands sweeping past shoulder
-            HairZone(cx = 0.62f, cy = 0.22f, rx = 0.090f, ry = 0.11f, dirBias = 1f, ampPx = 9.5f, freqMul = 1.2f, phaseOffset = 1.3f),
-            // Lower curls near waist/bed edge
-            HairZone(cx = 0.32f, cy = 0.49f, rx = 0.065f, ry = 0.09f, dirBias = -1f, ampPx = 8f, freqMul = 0.9f, phaseOffset = 2.1f)
-        )
+    CharacterAvatar.GAMING_ZONE -> HairOverlaySpec(
+        overlayRes = R.drawable.hair_overlay_gaming_zone,
+        cropXNorm = 245f / 1024f,
+        cropYNorm = 145f / 1536f,
+        cropWNorm = 465f / 1024f,
+        cropHNorm = 690f / 1536f,
+        swayPx = 5.8f,
+        freqMul = 1.05f
     )
 }
 
@@ -254,10 +241,10 @@ fun TasfiaAnimatedBackdrop(
 
 /**
  * Full-body STILL character stage for Tasfiya Ai:
- * - ZERO body bobbing, swaying, lip movement, or jumping when idle or tapping mic.
+ * - ZERO body, shoulder, arm, clothes, lip, or background movement when idle or tapping mic.
  * - All 4 portraits share exact 1024x1536 ContentScale.Fit full-body framing.
  * - True transparent eye-only blink patches (~1.9% alpha area) so ONLY eyelids & lashes move.
- * - Silky native drawBitmapMesh breeze animation strictly on the left & right flowing hair strands.
+ * - True transparent hair-only PNG strand overlays gently rippling over a 100% FROZEN base portrait.
  * - Gentle translucent butterflies & glowing bubbles drifting subtly across the screen.
  */
 @Composable
@@ -266,28 +253,30 @@ fun TasfiaCharacterStage(
     pose: TasfiaPose,
     modifier: Modifier = Modifier,
     showMoodChip: Boolean = true,
-    onCharacterTap: () -> Unit = {}
+    onCharacterTap: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val accent = poseAccentColor(pose)
     val heroRes = avatarDrawableRes(settings.characterAvatar)
     val blinkSpec = remember(settings.characterAvatar) { blinkOverlayFor(settings.characterAvatar) }
-    val hairSpec = remember(settings.characterAvatar) { hairBreezeSpecFor(settings.characterAvatar) }
+    val hairSpec = remember(settings.characterAvatar) { hairOverlayFor(settings.characterAvatar) }
     val blinkBitmap = ImageBitmap.imageResource(id = blinkSpec.overlayRes)
-    val heroBitmap = remember(heroRes) {
+    val hairBitmap = remember(hairSpec.overlayRes) {
         val opts = android.graphics.BitmapFactory.Options().apply {
             inScaled = false
             inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         }
-        android.graphics.BitmapFactory.decodeResource(context.resources, heroRes, opts)
+        android.graphics.BitmapFactory.decodeResource(context.resources, hairSpec.overlayRes, opts)
     }
     val fixedScale = settings.characterScale.coerceIn(0.75f, 1.25f)
 
-    // Pre-allocated mesh arrays for zero-GC 60fps drawBitmapMesh hair breeze
-    val meshCols = 24
-    val meshRows = 36
+    // Pre-allocated mesh arrays strictly for the transparent hair-only overlay PNG (NEVER the base portrait!)
+    val meshCols = 14
+    val meshRows = 24
     val meshVerts = remember { FloatArray((meshCols + 1) * (meshRows + 1) * 2) }
-    val meshPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG) }
+    val meshPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    }
 
     // Natural human-like blink timing (crisp close -> brief full shut -> smooth open, occasional double blink)
     val blinkProgress = remember { Animatable(0f) }
@@ -351,10 +340,21 @@ fun TasfiaCharacterStage(
                         scaleY = fixedScale
                     }
                     .alpha(settings.characterOpacity.coerceIn(0.35f, 1.0f))
-                    .clickable(onClick = onCharacterTap)
+                    .then(
+                        if (onCharacterTap != null) Modifier.clickable(onClick = onCharacterTap) else Modifier
+                    )
             ) {
+                // Layer 1: 100.000% FROZEN base portrait (ZERO deformation on shoulders, body, clothes, face, lips, or room!)
+                Image(
+                    painter = painterResource(id = heroRes),
+                    contentDescription = "Tasfiya Ai companion character",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Layer 2: Transparent hair-only strand breeze + eye-only blink patch aligned to exact ContentScale.Fit rect
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bmp = heroBitmap
                     val imgAspect = 1024f / 1536f
                     val viewAspect = if (size.height > 0f) size.width / size.height else imgAspect
                     val drawW: Float
@@ -369,56 +369,37 @@ fun TasfiaCharacterStage(
                     val left = (size.width - drawW) * 0.5f
                     val top = (size.height - drawH) * 0.5f
 
-                    if (bmp != null) {
+                    // Hair-only transparent overlay breeze (mathematically impossible to move shoulders/body/background!)
+                    val hBmp = hairBitmap
+                    if (hBmp != null) {
                         val tau = (kotlin.math.PI * 2.0).toFloat()
                         val scaleFactor = drawW / 1024f
-                        val slowGust = sin(ambientTime * tau * 3f) * 0.65f + 0.35f * sin(ambientTime * tau * 5f + 0.8f)
+                        val hx = left + hairSpec.cropXNorm * drawW
+                        val hy = top + hairSpec.cropYNorm * drawH
+                        val hw = hairSpec.cropWNorm * drawW
+                        val hh = hairSpec.cropHNorm * drawH
+                        val gust = sin(ambientTime * tau * 3f) * 0.6f + 0.4f * sin(ambientTime * tau * 5f + 0.9f)
 
                         var idx = 0
                         for (row in 0..meshRows) {
                             val v = row.toFloat() / meshRows.toFloat()
-                            val edgeY = (v / 0.04f).coerceIn(0f, 1f) * ((1f - v) / 0.04f).coerceIn(0f, 1f)
+                            // Root-anchored fade: 0 motion at top root, gentle billowing toward lower curly tips
+                            val rootFade = (v / 0.16f).coerceIn(0f, 1f).let { it * it }
+                            val ripple = sin(ambientTime * tau * 4f * hairSpec.freqMul - v * 7.5f)
                             for (col in 0..meshCols) {
                                 val u = col.toFloat() / meshCols.toFloat()
-                                val edgeX = (u / 0.04f).coerceIn(0f, 1f) * ((1f - u) / 0.04f).coerceIn(0f, 1f)
-                                val borderFade = edgeX * edgeY
-
-                                // 100% LOCKED center face, eyes, eyebrows, nose, lips, mouth, chin & neck
-                                val fdx = (u - hairSpec.lockCx) / hairSpec.lockRx
-                                val fdy = (v - hairSpec.lockCy) / hairSpec.lockRy
-                                val faceDistSq = fdx * fdx + fdy * fdy
-                                val faceLock = ((faceDistSq - 0.92f) / 0.55f).coerceIn(0f, 1f)
-
-                                var totalDx = 0f
-                                var totalDy = 0f
-                                if (borderFade > 0.001f && faceLock > 0.001f) {
-                                    for (z in hairSpec.zones) {
-                                        val dxn = (u - z.cx) / z.rx
-                                        val dyn = (v - z.cy) / z.ry
-                                        val d2 = dxn * dxn + dyn * dyn
-                                        if (d2 < 1.0f) {
-                                            // Smooth cosine bell falloff inside each hair curtain
-                                            val w = (0.5f + 0.5f * cos(kotlin.math.PI.toFloat() * d2)).let { it * it }
-                                            // Travelling vertical breeze ripple flowing downward along the strands
-                                            val strandWave = sin(
-                                                ambientTime * tau * 4f * z.freqMul - v * 11f + z.phaseOffset
-                                            )
-                                            val sway = (0.55f * strandWave + 0.45f * slowGust) * z.dirBias
-                                            totalDx += z.ampPx * scaleFactor * sway * w
-                                            totalDy += z.ampPx * 0.18f * scaleFactor * cos(ambientTime * tau * 3f + v * 9f + z.phaseOffset) * w
-                                        }
-                                    }
-                                    totalDx *= borderFade * faceLock
-                                    totalDy *= borderFade * faceLock
-                                }
-
-                                meshVerts[idx++] = left + u * drawW + totalDx
-                                meshVerts[idx++] = top + v * drawH + totalDy
+                                val sideDir = ((u - 0.5f) * 4f).coerceIn(-1f, 1f)
+                                val dx = (0.58f * ripple + 0.42f * gust) * sideDir * hairSpec.swayPx * scaleFactor * rootFade
+                                val dy = cos(ambientTime * tau * 3f + v * 6f) * hairSpec.swayPx * 0.14f * scaleFactor * rootFade
+                                meshVerts[idx++] = hx + u * hw + dx
+                                meshVerts[idx++] = hy + v * hh + dy
                             }
                         }
 
+                        // Soft silky alpha so wispy moving hair strands blend naturally with zero harsh double-edge
+                        meshPaint.alpha = (210f + 35f * sin(ambientTime * tau * 4f)).roundToInt().coerceIn(180, 245)
                         drawContext.canvas.nativeCanvas.drawBitmapMesh(
-                            bmp,
+                            hBmp,
                             meshCols,
                             meshRows,
                             meshVerts,
@@ -463,7 +444,9 @@ fun TasfiaCharacterStage(
                     .align(Alignment.TopEnd)
                     .padding(top = 10.dp, end = 14.dp)
                     .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onCharacterTap)
+                    .then(
+                        if (onCharacterTap != null) Modifier.clickable(onClick = onCharacterTap) else Modifier
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),

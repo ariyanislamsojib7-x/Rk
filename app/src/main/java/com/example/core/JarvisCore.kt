@@ -1469,7 +1469,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 300L,
+            silenceTimeoutMs = 180L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 10_000L,
             onWavReady = { wavBytes ->
