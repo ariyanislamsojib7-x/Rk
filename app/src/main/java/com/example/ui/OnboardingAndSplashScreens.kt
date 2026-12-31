@@ -94,7 +94,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                     .size(180.dp)
                     .scale(pulse)
                     .clip(RoundedCornerShape(36.dp))
-                    .background(Color(0xFF010100))
+                    .background(Color(0xFF240176))
                     .border(2.5.dp, Color(0xFFA855F7), RoundedCornerShape(36.dp))
                     .padding(4.dp)
             )
@@ -159,10 +159,11 @@ fun OnboardingScreen(
                 painter = painterResource(id = imgRes),
                 contentDescription = title,
                 contentScale = if (step == 0) ContentScale.Fit else ContentScale.Crop,
+                alignment = if (step == 0) Alignment.Center else Alignment.TopCenter,
                 modifier = Modifier
                     .size(216.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Color(0xFF010100))
+                    .background(Color(0xFF240176))
                     .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), RoundedCornerShape(32.dp))
                     .padding(if (step == 0) 4.dp else 0.dp)
             )
