@@ -191,8 +191,8 @@ private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (ava
         cropYNorm = 90f / 1536f,
         cropWNorm = 440f / 1024f,
         cropHNorm = 560f / 1536f,
-        swayPx = 5.5f,
-        freqMul = 1.0f
+        swayPx = 11.8f,
+        freqMul = 1.05f
     )
     CharacterAvatar.GAMER_GIRL -> HairOverlaySpec(
         overlayRes = R.drawable.hair_overlay_gamer_girl,
@@ -200,8 +200,8 @@ private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (ava
         cropYNorm = 75f / 1536f,
         cropWNorm = 350f / 1024f,
         cropHNorm = 465f / 1536f,
-        swayPx = 5.0f,
-        freqMul = 1.1f
+        swayPx = 10.8f,
+        freqMul = 1.15f
     )
     CharacterAvatar.GAMING_LOVE -> HairOverlaySpec(
         overlayRes = R.drawable.hair_overlay_gaming_love,
@@ -209,8 +209,8 @@ private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (ava
         cropYNorm = 210f / 1536f,
         cropWNorm = 650f / 1024f,
         cropHNorm = 730f / 1536f,
-        swayPx = 6.0f,
-        freqMul = 0.95f
+        swayPx = 12.8f,
+        freqMul = 1.0f
     )
     CharacterAvatar.GAMING_ZONE -> HairOverlaySpec(
         overlayRes = R.drawable.hair_overlay_gaming_zone,
@@ -218,8 +218,42 @@ private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (ava
         cropYNorm = 145f / 1536f,
         cropWNorm = 465f / 1024f,
         cropHNorm = 690f / 1536f,
-        swayPx = 5.8f,
-        freqMul = 1.05f
+        swayPx = 12.2f,
+        freqMul = 1.1f
+    )
+}
+
+private data class WalkingCatSpec(
+    val xMinNorm: Float, // left patrol bound in 1024px portrait space
+    val xMaxNorm: Float, // right patrol bound in 1024px portrait space
+    val groundYNorm: Float, // floor contact Y in 1536px portrait space
+    val widthNorm: Float // sprite width relative to drawW
+)
+
+private fun walkingCatSpecFor(avatar: CharacterAvatar): WalkingCatSpec = when (avatar) {
+    CharacterAvatar.MAIN_HERO -> WalkingCatSpec(
+        xMinNorm = 0.08f,
+        xMaxNorm = 0.44f,
+        groundYNorm = 0.895f,
+        widthNorm = 0.25f
+    )
+    CharacterAvatar.GAMER_GIRL -> WalkingCatSpec(
+        xMinNorm = 0.07f,
+        xMaxNorm = 0.44f,
+        groundYNorm = 0.885f,
+        widthNorm = 0.26f
+    )
+    CharacterAvatar.GAMING_LOVE -> WalkingCatSpec(
+        xMinNorm = 0.04f,
+        xMaxNorm = 0.31f,
+        groundYNorm = 0.815f,
+        widthNorm = 0.25f
+    )
+    CharacterAvatar.GAMING_ZONE -> WalkingCatSpec(
+        xMinNorm = 0.05f,
+        xMaxNorm = 0.40f,
+        groundYNorm = 0.865f,
+        widthNorm = 0.26f
     )
 }
 
@@ -260,7 +294,10 @@ fun TasfiaCharacterStage(
     val heroRes = avatarDrawableRes(settings.characterAvatar)
     val blinkSpec = remember(settings.characterAvatar) { blinkOverlayFor(settings.characterAvatar) }
     val hairSpec = remember(settings.characterAvatar) { hairOverlayFor(settings.characterAvatar) }
+    val catSpec = remember(settings.characterAvatar) { walkingCatSpecFor(settings.characterAvatar) }
     val blinkBitmap = ImageBitmap.imageResource(id = blinkSpec.overlayRes)
+    val catFrameA = ImageBitmap.imageResource(id = R.drawable.cat_walk_a)
+    val catFrameB = ImageBitmap.imageResource(id = R.drawable.cat_walk_b)
     val hairBitmap = remember(hairSpec.overlayRes) {
         val opts = android.graphics.BitmapFactory.Options().apply {
             inScaled = false
@@ -378,26 +415,26 @@ fun TasfiaCharacterStage(
                         val hy = top + hairSpec.cropYNorm * drawH
                         val hw = hairSpec.cropWNorm * drawW
                         val hh = hairSpec.cropHNorm * drawH
-                        val gust = sin(ambientTime * tau * 3f) * 0.6f + 0.4f * sin(ambientTime * tau * 5f + 0.9f)
+                        val gust = sin(ambientTime * tau * 3f) * 0.58f + 0.42f * sin(ambientTime * tau * 6f + 0.9f)
 
                         var idx = 0
                         for (row in 0..meshRows) {
                             val v = row.toFloat() / meshRows.toFloat()
-                            // Root-anchored fade: 0 motion at top root, gentle billowing toward lower curly tips
-                            val rootFade = (v / 0.16f).coerceIn(0f, 1f).let { it * it }
-                            val ripple = sin(ambientTime * tau * 4f * hairSpec.freqMul - v * 7.5f)
+                            // Root-anchored fade: 0 motion at top root, graceful fuller billowing toward curly tips
+                            val rootFade = (v / 0.14f).coerceIn(0f, 1f).let { it * it }
+                            val ripple = sin(ambientTime * tau * 5f * hairSpec.freqMul - v * 8.5f)
                             for (col in 0..meshCols) {
                                 val u = col.toFloat() / meshCols.toFloat()
                                 val sideDir = ((u - 0.5f) * 4f).coerceIn(-1f, 1f)
-                                val dx = (0.58f * ripple + 0.42f * gust) * sideDir * hairSpec.swayPx * scaleFactor * rootFade
-                                val dy = cos(ambientTime * tau * 3f + v * 6f) * hairSpec.swayPx * 0.14f * scaleFactor * rootFade
+                                val dx = (0.62f * ripple + 0.38f * gust) * sideDir * hairSpec.swayPx * scaleFactor * rootFade
+                                val dy = cos(ambientTime * tau * 4f + v * 6.5f) * hairSpec.swayPx * 0.16f * scaleFactor * rootFade
                                 meshVerts[idx++] = hx + u * hw + dx
                                 meshVerts[idx++] = hy + v * hh + dy
                             }
                         }
 
-                        // Soft silky alpha so wispy moving hair strands blend naturally with zero harsh double-edge
-                        meshPaint.alpha = (210f + 35f * sin(ambientTime * tau * 4f)).roundToInt().coerceIn(180, 245)
+                        // Rich silky alpha so moving wavy strands read clearly and naturally
+                        meshPaint.alpha = (232f + 20f * sin(ambientTime * tau * 5f)).roundToInt().coerceIn(210, 252)
                         drawContext.canvas.nativeCanvas.drawBitmapMesh(
                             hBmp,
                             meshCols,
@@ -408,6 +445,78 @@ fun TasfiaCharacterStage(
                             0,
                             meshPaint
                         )
+                    }
+
+                    // Layer 2b: Adorable animated white-silver kitten walking softly left <-> right on the room floor!
+                    run {
+                        // Gentle patrol cycle across the 18s ambient loop (smooth walk right -> tiny pause -> turn & walk left -> pause)
+                        val patrol = (ambientTime * 2f) % 1f
+                        val xFrac: Float
+                        val facingRight: Boolean
+                        val isWalking: Boolean
+                        when {
+                            patrol < 0.42f -> {
+                                val t = patrol / 0.42f
+                                // Smooth ease-in-out stride
+                                xFrac = t * t * (3f - 2f * t)
+                                facingRight = true
+                                isWalking = true
+                            }
+                            patrol < 0.50f -> {
+                                xFrac = 1f
+                                facingRight = true
+                                isWalking = false
+                            }
+                            patrol < 0.92f -> {
+                                val t = (patrol - 0.50f) / 0.42f
+                                xFrac = 1f - (t * t * (3f - 2f * t))
+                                facingRight = false
+                                isWalking = true
+                            }
+                            else -> {
+                                xFrac = 0f
+                                facingRight = false
+                                isWalking = false
+                            }
+                        }
+
+                        val catW = drawW * catSpec.widthNorm
+                        val catH = catW // Square sprite
+                        val catCenterX = left + drawW * (catSpec.xMinNorm + (catSpec.xMaxNorm - catSpec.xMinNorm) * xFrac)
+                        // Ground contact aligned right on the purple rug; tiny paw-step bounce while walking
+                        val stepPhase = ambientTime * 36f // ~2 strides per second
+                        val pawBounce = if (isWalking) abs(sin(stepPhase * kotlin.math.PI.toFloat())) * (catH * 0.045f) else 0f
+                        val catBottomY = top + drawH * catSpec.groundYNorm
+                        val useFrameB = isWalking && ((stepPhase.toInt() % 2) == 1)
+                        val sprite = if (useFrameB) catFrameB else catFrameA
+
+                        // Soft purple-dark ground contact shadow right under the kitten's paws
+                        val shadowW = catW * 0.62f
+                        val shadowH = catH * 0.10f
+                        drawOval(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFF140729).copy(alpha = 0.52f), Color.Transparent),
+                                center = Offset(catCenterX, catBottomY - catH * 0.09f),
+                                radius = shadowW * 0.55f
+                            ),
+                            topLeft = Offset(catCenterX - shadowW * 0.5f, catBottomY - catH * 0.14f),
+                            size = Size(shadowW, shadowH)
+                        )
+
+                        // Draw sprite flipped horizontally when walking left (base art faces right)
+                        val drawLeft = catCenterX - catW * 0.5f
+                        val drawTop = catBottomY - catH - pawBounce
+                        val nativeC = drawContext.canvas.nativeCanvas
+                        nativeC.save()
+                        if (!facingRight) {
+                            nativeC.scale(-1f, 1f, catCenterX, catBottomY - catH * 0.5f)
+                        }
+                        drawImage(
+                            image = sprite,
+                            dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                            dstSize = IntSize(catW.roundToInt().coerceAtLeast(1), catH.roundToInt().coerceAtLeast(1))
+                        )
+                        nativeC.restore()
                     }
 
                     // Pixel-locked TRUE eye-only blink patch (~1.9% alpha area — ZERO lip/mouth/hair/body shift!)
