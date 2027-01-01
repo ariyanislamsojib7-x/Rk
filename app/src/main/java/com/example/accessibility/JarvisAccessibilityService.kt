@@ -181,7 +181,31 @@ class JarvisAccessibilityService : AccessibilityService() {
         "হোম" to listOf("home"),
         "ব্যাক" to listOf("back", "navigate up"),
         "সেন্ড" to listOf("send", "পাঠান"),
-        "পাঠান" to listOf("send")
+        "পাঠান" to listOf("send"),
+        "নেটওয়ার্ক" to listOf("network", "network & internet", "connections", "mobile network"),
+        "নেটওয়ার্ক" to listOf("network", "network & internet", "connections", "mobile network"),
+        "কানেকশন" to listOf("connections", "connected devices", "network & internet"),
+        "নোটিফিকেশন" to listOf("notifications", "apps & notifications", "notification"),
+        "সিস্টেম" to listOf("system", "system settings", "general management"),
+        "আপডেট" to listOf("system update", "software update", "update"),
+        "অ্যাকাউন্ট" to listOf("accounts", "passwords & accounts", "users & accounts"),
+        "প্রাইভেসি" to listOf("privacy", "security & privacy"),
+        "পারমিশন" to listOf("permissions", "app permissions", "permission manager"),
+        "ফাইল" to listOf("files", "file manager", "my files", "storage"),
+        "ফাইলস" to listOf("files", "file manager", "my files", "storage"),
+        "মেমোরি" to listOf("memory", "ram", "storage"),
+        "ভাষা" to listOf("languages", "language", "languages & input"),
+        "ডেভেলপার" to listOf("developer options", "developer"),
+        "অ্যাক্সেসিবিলিটি" to listOf("accessibility"),
+        "এক্সেসিবিলিটি" to listOf("accessibility"),
+        "স্ক্রিন" to listOf("display", "screen", "lock screen"),
+        "অ্যাপ ইনফো" to listOf("app info", "app details"),
+        "ভলিউম" to listOf("volume", "sound", "sound & vibration"),
+        "সিম" to listOf("sim", "sim cards", "mobile network"),
+        "কল" to listOf("call", "phone", "dialer"),
+        "মেসেজ" to listOf("messages", "messaging", "sms"),
+        "ক্যামেরা" to listOf("camera"),
+        "গ্যালারি" to listOf("gallery", "photos")
     )
 
     private fun expandQueryTerms(labelQuery: String): List<String> {

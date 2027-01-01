@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="60dp"
-        android:height="60dp"
-        android:drawable="@drawable/tasfiya_icon_fullbleed"
-        android:gravity="center" />
+        android:drawable="@drawable/ic_launcher_fg_padded"
+        android:gravity="fill" />
 </layer-list>

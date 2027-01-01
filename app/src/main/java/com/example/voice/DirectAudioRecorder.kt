@@ -48,7 +48,7 @@ class DirectAudioRecorder {
 
     @SuppressLint("MissingPermission")
     fun startRecording(
-        silenceTimeoutMs: Long = 180L,
+        silenceTimeoutMs: Long = 150L,
         maxDurationMs: Long = 45_000L,
         noSpeechTimeoutMs: Long = 12_000L,
         onWavReady: (ByteArray) -> Unit,

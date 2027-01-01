@@ -223,40 +223,6 @@ private fun hairOverlayFor(avatar: CharacterAvatar): HairOverlaySpec = when (ava
     )
 }
 
-private data class WalkingCatSpec(
-    val xMinNorm: Float, // left patrol bound in 1024px portrait space
-    val xMaxNorm: Float, // right patrol bound in 1024px portrait space
-    val groundYNorm: Float, // floor contact Y in 1536px portrait space
-    val widthNorm: Float // sprite width relative to drawW
-)
-
-private fun walkingCatSpecFor(avatar: CharacterAvatar): WalkingCatSpec = when (avatar) {
-    CharacterAvatar.MAIN_HERO -> WalkingCatSpec(
-        xMinNorm = 0.08f,
-        xMaxNorm = 0.44f,
-        groundYNorm = 0.895f,
-        widthNorm = 0.25f
-    )
-    CharacterAvatar.GAMER_GIRL -> WalkingCatSpec(
-        xMinNorm = 0.07f,
-        xMaxNorm = 0.44f,
-        groundYNorm = 0.885f,
-        widthNorm = 0.26f
-    )
-    CharacterAvatar.GAMING_LOVE -> WalkingCatSpec(
-        xMinNorm = 0.04f,
-        xMaxNorm = 0.31f,
-        groundYNorm = 0.815f,
-        widthNorm = 0.25f
-    )
-    CharacterAvatar.GAMING_ZONE -> WalkingCatSpec(
-        xMinNorm = 0.05f,
-        xMaxNorm = 0.40f,
-        groundYNorm = 0.865f,
-        widthNorm = 0.26f
-    )
-}
-
 @Composable
 fun TasfiaAnimatedBackdrop(
     background: CharacterBackground,
@@ -294,10 +260,7 @@ fun TasfiaCharacterStage(
     val heroRes = avatarDrawableRes(settings.characterAvatar)
     val blinkSpec = remember(settings.characterAvatar) { blinkOverlayFor(settings.characterAvatar) }
     val hairSpec = remember(settings.characterAvatar) { hairOverlayFor(settings.characterAvatar) }
-    val catSpec = remember(settings.characterAvatar) { walkingCatSpecFor(settings.characterAvatar) }
     val blinkBitmap = ImageBitmap.imageResource(id = blinkSpec.overlayRes)
-    val catFrameA = ImageBitmap.imageResource(id = R.drawable.cat_walk_a)
-    val catFrameB = ImageBitmap.imageResource(id = R.drawable.cat_walk_b)
     val hairBitmap = remember(hairSpec.overlayRes) {
         val opts = android.graphics.BitmapFactory.Options().apply {
             inScaled = false
@@ -445,78 +408,6 @@ fun TasfiaCharacterStage(
                             0,
                             meshPaint
                         )
-                    }
-
-                    // Layer 2b: Adorable animated white-silver kitten walking softly left <-> right on the room floor!
-                    run {
-                        // Gentle patrol cycle across the 18s ambient loop (smooth walk right -> tiny pause -> turn & walk left -> pause)
-                        val patrol = (ambientTime * 2f) % 1f
-                        val xFrac: Float
-                        val facingRight: Boolean
-                        val isWalking: Boolean
-                        when {
-                            patrol < 0.42f -> {
-                                val t = patrol / 0.42f
-                                // Smooth ease-in-out stride
-                                xFrac = t * t * (3f - 2f * t)
-                                facingRight = true
-                                isWalking = true
-                            }
-                            patrol < 0.50f -> {
-                                xFrac = 1f
-                                facingRight = true
-                                isWalking = false
-                            }
-                            patrol < 0.92f -> {
-                                val t = (patrol - 0.50f) / 0.42f
-                                xFrac = 1f - (t * t * (3f - 2f * t))
-                                facingRight = false
-                                isWalking = true
-                            }
-                            else -> {
-                                xFrac = 0f
-                                facingRight = false
-                                isWalking = false
-                            }
-                        }
-
-                        val catW = drawW * catSpec.widthNorm
-                        val catH = catW // Square sprite
-                        val catCenterX = left + drawW * (catSpec.xMinNorm + (catSpec.xMaxNorm - catSpec.xMinNorm) * xFrac)
-                        // Ground contact aligned right on the purple rug; tiny paw-step bounce while walking
-                        val stepPhase = ambientTime * 36f // ~2 strides per second
-                        val pawBounce = if (isWalking) abs(sin(stepPhase * kotlin.math.PI.toFloat())) * (catH * 0.045f) else 0f
-                        val catBottomY = top + drawH * catSpec.groundYNorm
-                        val useFrameB = isWalking && ((stepPhase.toInt() % 2) == 1)
-                        val sprite = if (useFrameB) catFrameB else catFrameA
-
-                        // Soft purple-dark ground contact shadow right under the kitten's paws
-                        val shadowW = catW * 0.62f
-                        val shadowH = catH * 0.10f
-                        drawOval(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF140729).copy(alpha = 0.52f), Color.Transparent),
-                                center = Offset(catCenterX, catBottomY - catH * 0.09f),
-                                radius = shadowW * 0.55f
-                            ),
-                            topLeft = Offset(catCenterX - shadowW * 0.5f, catBottomY - catH * 0.14f),
-                            size = Size(shadowW, shadowH)
-                        )
-
-                        // Draw sprite flipped horizontally when walking left (base art faces right)
-                        val drawLeft = catCenterX - catW * 0.5f
-                        val drawTop = catBottomY - catH - pawBounce
-                        val nativeC = drawContext.canvas.nativeCanvas
-                        nativeC.save()
-                        if (!facingRight) {
-                            nativeC.scale(-1f, 1f, catCenterX, catBottomY - catH * 0.5f)
-                        }
-                        drawImage(
-                            image = sprite,
-                            dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
-                            dstSize = IntSize(catW.roundToInt().coerceAtLeast(1), catH.roundToInt().coerceAtLeast(1))
-                        )
-                        nativeC.restore()
                     }
 
                     // Pixel-locked TRUE eye-only blink patch (~1.9% alpha area — ZERO lip/mouth/hair/body shift!)

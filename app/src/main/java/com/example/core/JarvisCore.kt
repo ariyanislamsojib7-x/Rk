@@ -1274,6 +1274,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                             _phase.value = AssistantPhase.LISTENING
                         }
                         _activeStatusLine.value = partial
+                        if (!liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && isCompleteInstantActionPhrase(partial)) {
+                            val executed = tryExecuteLiveActionSilently(partial)
+                            if (executed) {
+                                liveLocalActionExecutedForTurn = true
+                            }
+                        }
                     }
                 }
 
@@ -1469,7 +1475,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 180L,
+            silenceTimeoutMs = 150L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 10_000L,
             onWavReady = { wavBytes ->
@@ -2702,12 +2708,78 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun tryExecuteLiveActionSilently(rawText: String) {
-        val match = matchPhoneAction(rawText) ?: return
+    private suspend fun tryExecuteLiveActionSilently(rawText: String): Boolean {
+        val match = matchPhoneAction(rawText) ?: return false
         val (result, _) = match
         _lastToolTrace.value = listOf(result)
         _activeStatusLine.value = result.message
         Log.i(TAG, "Live instant action executed: ${result.toolName} -> ${result.status} (${result.message})")
+        return true
+    }
+
+    private fun isCompleteInstantActionPhrase(rawText: String): Boolean {
+        val q = rawText.trim().lowercase()
+            .replace("।", "")
+            .replace(".", "")
+            .replace(",", "")
+            .trim()
+        if (q.length < 4) return false
+        val endTriggers = listOf(
+            "বের হয়ে যাও", "বের হয়ে যাও", "বের হও", "বেরোও", "বেরিয়ে যাও", "বেরিয়ে যাও",
+            "হোমে যাও", "ব্যাক যাও", "ব্যাক করো", "পিছনে যাও", "পেছনে যাও", "ফিরে যাও",
+            "বন্ধ করো", "অফ করো", "অন করো", "চালু করো", "ওপেন করো", "খোলো", "খুলে দাও",
+            "ঢুকো", "ঢোকো", "ঢুকে যাও", "ঢুকে পড়ো", "ঢুকে পড়ো", "প্রবেশ করো",
+            "ট্যাপ করো", "ক্লিক করো", "চাপ দাও", "নামাও", "উঠাও", "বাড়াও", "বাড়াও", "কমাও",
+            "জ্বালাও", "নাও", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "লক করো", "স্ক্রিনশট নাও",
+            "go home", "go back", "scroll down", "scroll up", "swipe up", "swipe down",
+            "turn on", "turn off", "close app", "exit app", "take screenshot", "lock screen",
+            "torch on", "torch off", "flashlight on", "flashlight off", "press send", "press enter"
+        )
+        if (endTriggers.any { q.endsWith(it) }) return true
+        val exactTriggers = listOf(
+            "home", "back", "হোম", "ব্যাক", "পিছনে", "পেছনে", "স্ক্রিনশট", "screenshot",
+            "রিসেন্ট", "recents", "exit", "বের", "সাইলেন্ট", "silent"
+        )
+        if (q in exactTriggers) return true
+        if ((q.startsWith("open ") || q.startsWith("close ") || q.startsWith("exit ") || q.startsWith("tap ") || q.startsWith("click ")) && q.split(" ").size in 2..3) {
+            return q.split(" ").last().length >= 3
+        }
+        return false
+    }
+
+    private fun cleanBengaliTarget(raw: String): String {
+        var t = raw.trim()
+            .replace("।", "")
+            .replace(".", "")
+            .replace(",", "")
+            .trim()
+        val prefixes = listOf(
+            "দয়া করে ", "দয়া করে ", "একটু ", "আমার ", "ফোনের ", "ফোন ",
+            "সেটিংস এর ভিতরে ", "সেটিংসের ভিতরে ", "সেটিংয়ের ভিতরে ", "সেটিংয়ের ভিতরে ", "সেটিং এর ভিতরে ",
+            "ভিতরে ", "ভিতরের ", "ভেতরে ", "ভেতরের ", "আরেকটা ", "আরেকটি ", "একটা ", "একটি ",
+            "অ্যাপস ", "অ্যাপ "
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (p in prefixes) {
+                if (t.startsWith(p, ignoreCase = true)) {
+                    t = t.substring(p.length).trim()
+                    changed = true
+                }
+            }
+        }
+        val suffixes = listOf(
+            " অপশনে", " অপশন", " ফাইলে", " ফাইলটাতে", " ফাইলটিতে", " ফাইল", " ফোল্ডারে", " ফোল্ডার",
+            " পেজে", " মেনুতে", " অ্যাপে", " অ্যাপ", "-এ", " তে", "তে", " য়ে", " য়ে", "য়", "য়", " এ", "এ", "ে"
+        )
+        for (s in suffixes) {
+            if (t.endsWith(s) && t.length > s.length + 1) {
+                t = t.removeSuffix(s).trim()
+                break
+            }
+        }
+        return t
     }
 
     private suspend fun matchPhoneAction(rawText: String): Pair<ToolExecutionResult, String>? {
@@ -2750,6 +2822,22 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 val desiredOn = wantsOn && !wantsOff
                 return deviceController.setAutoRotate(desiredOn) to (if (isBn) (if (desiredOn) "অটো রোটেট অন করেছি।" else "অটো রোটেট বন্ধ করেছি।") else (if (desiredOn) "Auto-rotate ON." else "Auto-rotate locked."))
             }
+        }
+
+        // 0b. EXIT / BACK / HOME FIRST (so "সেটিং থেকে বের হয়ে যাও" or "ইউটিউব থেকে বের হয়ে যাও" NEVER re-opens the app!)
+        val wantsExitOrClose = q.contains("বের হয়ে") || q.contains("বের হয়ে") || q.contains("বের হও") ||
+            q.contains("বেরোও") || q.contains("বেরিয়ে") || q.contains("বেরিয়ে") ||
+            q.contains("ক্লোজ করো") || q.contains("অ্যাপ বন্ধ") || q.startsWith("close ") ||
+            q.startsWith("exit ") || q in listOf("exit", "close", "quit", "বের")
+        val wantsBack = q in listOf("back", "go back", "ব্যাক", "পিছনে", "পেছনে", "পিছনে যাও", "পেছনে যাও", "ফিরে যাও") ||
+            q.contains("ব্যাক করো") || q.contains("ব্যাক যাও") || q.contains("পিছনে যাও") ||
+            q.contains("পেছনে যাও") || q.contains("ফিরে যাও") || q.contains("এক ধাপ পেছনে") || q.contains("এক ধাপ পিছনে") ||
+            q.contains("এক ধাপ বের") || q.contains("আগের পেজে") || q.contains("আগের স্ক্রিনে")
+        if (wantsBack) {
+            return accessibilityController.systemNav("back") to (if (isBn) "পিছনে যাচ্ছি।" else "Going back.")
+        }
+        if (wantsExitOrClose && !q.contains("টর্চ") && !q.contains("ফ্ল্যাশ") && !q.contains("গান") && !q.contains("ওয়াইফাই") && !q.contains("ওয়াইফাই") && !q.contains("ব্লুটুথ") && !q.contains("ডাটা") && !q.contains("হটস্পট") && !q.contains("লোকেশন") && !q.contains("ফ্লাইট") && !q.contains("ডার্ক")) {
+            return accessibilityController.systemNav("home") to (if (isBn) "বের হয়ে হোম স্ক্রিনে যাচ্ছি।" else "Exiting to home screen.")
         }
 
         // 1. Specific Settings sub-sections FIRST (before general "settings")
@@ -2806,9 +2894,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 "main" to (if (isBn) "সেটিংস ওপেন করে দিয়েছি।" else "Opened Settings.")
             else -> null
         }
-        if (settingSection != null && (
+        val refersToInsideItem = q.contains("ভিতরে") || q.contains("ভেতরে") || q.contains("আরেকটা") || q.contains("আরেকটি") || q.contains("ফাইলে") || q.contains("অপশনে")
+        if (settingSection != null && !refersToInsideItem && (
                 q.contains("open") || q.contains("ওপেন") || q.contains("খোল") || q.contains("খুল") ||
-                q.contains("যাও") || q.contains("ঢোক") || q.contains("দেখাও") || q.contains("চালু") ||
+                q.contains("যাও") || q.contains("ঢোক") || q.contains("ঢুক") || q.contains("ঢুকে") ||
+                q.contains("প্রবেশ") || q.contains("দেখাও") || q.contains("চালু") ||
                 wantsOn || wantsOff || q.split(" ").size <= 3
             )
         ) {
@@ -2817,10 +2907,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
         // 2. Direct hardware, navigation, gestures, downloads, APK, routines
         val direct: Pair<ToolExecutionResult, String>? = when {
-            q in listOf("home", "go home", "হোম", "হোমে যাও", "হোম স্ক্রিন") || q.contains("হোমে যাও") ->
+            q in listOf("home", "go home", "হোম", "হোমে যাও", "হোম স্ক্রিন") || q.contains("হোমে যাও") || q.contains("হোম স্ক্রিনে যাও") ->
                 accessibilityController.systemNav("home") to (if (isBn) "হোম স্ক্রিনে যাচ্ছি।" else "Going home.")
-            q in listOf("back", "go back", "ব্যাক", "পিছনে", "পিছনে যাও") || q.contains("ব্যাক করো") || q.contains("পিছনে যাও") ->
-                accessibilityController.systemNav("back") to (if (isBn) "পিছনে যাচ্ছি।" else "Going back.")
             q.contains("recents") || q.contains("recent apps") || q.contains("রিসেন্ট") ->
                 accessibilityController.systemNav("recents") to (if (isBn) "রিসেন্ট অ্যাপ দেখাচ্ছি।" else "Opening recents.")
             q.contains("open notification") || q.contains("নোটিফিকেশন দেখাও") || q.contains("নোটিফিকেশন খোলো") ->
@@ -2905,20 +2993,34 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         }
         if (direct != null) return direct
 
-        // 3. Open any installed app ("open youtube" / "ইউটিউব ওপেন করো" / "ক্রোম খোলো")
-        val openTarget = when {
-            q.startsWith("open ") && q.split(" ").size <= 4 -> rawText.trim().substring(5).trim()
-            q.endsWith(" ওপেন করো") -> rawText.trim().removeSuffix("ওপেন করো").trim()
-            q.endsWith(" খোলো") -> rawText.trim().removeSuffix("খোলো").trim()
-            q.endsWith(" চালু করো") -> rawText.trim().removeSuffix("চালু করো").trim()
+        // 3. Open any installed app OR enter any nested option/file on screen!
+        // Handles: "ইউটিউবে ঢুকো", "ফেসবুক ওপেন করো", "সেটিং এর ভিতরে ব্যাটারিতে ঢুকো", "open youtube", "enter display"
+        val rawClean = rawText.trim().replace("।", "").replace(".", "").replace(",", "").trim()
+        val entrySuffixes = listOf(
+            " ওপেন করো", " খুলে দাও", " খোলো", " চালু করো",
+            " ঢুকে যাও", " ঢুকে পড়ো", " ঢুকে পড়ো", " ঢুকো", " ঢোকো", " প্রবেশ করো", " যাও"
+        )
+        val matchedEntrySuffix = entrySuffixes.firstOrNull { q.endsWith(it) }
+        val rawOpenTarget = when {
+            q.startsWith("open ") && q.split(" ").size <= 4 -> rawClean.substring(5).trim()
+            q.startsWith("enter ") && q.split(" ").size <= 4 -> rawClean.substring(6).trim()
+            q.startsWith("go to ") && q.split(" ").size <= 5 -> rawClean.substring(6).trim()
+            matchedEntrySuffix != null -> rawClean.removeSuffix(matchedEntrySuffix.trim()).trim()
             else -> ""
         }
-        if (openTarget.isNotBlank() && openTarget.split(" ").size <= 3) {
+        val openTarget = cleanBengaliTarget(rawOpenTarget)
+        if (openTarget.isNotBlank() && openTarget.split(" ").size <= 4) {
+            if (refersToInsideItem && accessibilityConnected.value) {
+                val tapRes = accessibilityController.tapControlWithScroll(openTarget)
+                if (tapRes.status == ExecutionStatus.SUCCESS) {
+                    return tapRes to (if (isBn) "$openTarget-এ ঢুকে দিয়েছি।" else "Opened $openTarget on screen.")
+                }
+            }
             val appRes = appLauncher.launchApp(openTarget)
             if (appRes.status == ExecutionStatus.OPENED) {
                 return appRes to (if (isBn) "$openTarget ওপেন করছি।" else "Opening $openTarget.")
             }
-            // If it's NOT an app name, try tapping that exact option on screen (e.g. inside Settings!)
+            // If not an app name, tap that exact visible control/row/file inside Settings or ANY active app!
             if (accessibilityConnected.value) {
                 val tapRes = accessibilityController.tapControlWithScroll(openTarget)
                 if (tapRes.status == ExecutionStatus.SUCCESS) {
@@ -2928,15 +3030,16 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             return appRes to appRes.message
         }
 
-        // 4. Tap/enter any on-screen option inside Settings or any app ("About phone ঢোকো", "tap Battery")
-        val tapTarget = when {
-            q.startsWith("tap ") -> rawText.trim().substring(4).trim()
-            q.startsWith("click ") -> rawText.trim().substring(6).trim()
-            q.endsWith(" ঢোকো") -> rawText.trim().removeSuffix("ঢোকো").removeSuffix("এ").removeSuffix("-এ").removeSuffix("তে").trim()
-            q.endsWith(" ট্যাপ করো") -> rawText.trim().removeSuffix("ট্যাপ করো").trim()
-            q.endsWith(" ক্লিক করো") -> rawText.trim().removeSuffix("ক্লিক করো").trim()
+        // 4. Explicit tap/click any on-screen option inside Settings or any app ("tap Battery", "ক্লিক করো", "চাপ দাও")
+        val tapSuffixes = listOf(" ট্যাপ করো", " ক্লিক করো", " চাপ দাও", " সিলেক্ট করো")
+        val matchedTapSuffix = tapSuffixes.firstOrNull { q.endsWith(it) }
+        val rawTapTarget = when {
+            q.startsWith("tap ") -> rawClean.substring(4).trim()
+            q.startsWith("click ") -> rawClean.substring(6).trim()
+            matchedTapSuffix != null -> rawClean.removeSuffix(matchedTapSuffix.trim()).trim()
             else -> ""
         }
+        val tapTarget = cleanBengaliTarget(rawTapTarget)
         if (tapTarget.isNotBlank() && tapTarget.split(" ").size <= 4 && accessibilityConnected.value) {
             val tapRes = accessibilityController.tapControlWithScroll(tapTarget)
             return tapRes to (if (tapRes.status == ExecutionStatus.SUCCESS) {
@@ -2957,10 +3060,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             q.contains("scroll") || q.contains("স্ক্রল") || q.contains("নিচে") || q.contains("উপরে") ||
             q.contains("swipe") || q.contains("সোয়াইপ") || q.contains("silent") || q.contains("সাইলেন্ট") ||
             q.contains("vibrate") || q.contains("ভাইব্রেট") || q.contains("download") || q.contains("ডাউনলোড") ||
-            q.contains("apk") || q.contains("এপিকে") || q.startsWith("open ") || q.startsWith("tap ") ||
-            q.startsWith("click ") || q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") ||
-            q.endsWith(" ঢোকো") || q.contains("হোমে যাও") || q.contains("ব্যাক") || q.contains("back") ||
-            q.contains("home") || q.contains("ব্যাটারি কত") || q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে")
+            q.contains("apk") || q.contains("এপিকে") ||
+            q.startsWith("open ") || q.startsWith("enter ") || q.startsWith("go to ") || q.startsWith("close ") || q.startsWith("exit ") ||
+            q.startsWith("tap ") || q.startsWith("click ") || q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") ||
+            q.endsWith(" ঢোকো") || q.endsWith(" ঢুকো") || q.endsWith(" ঢুকে যাও") || q.endsWith(" ক্লিক করো") || q.endsWith(" ট্যাপ করো") ||
+            q.endsWith(" চাপ দাও") || q.contains("বের হয়ে") || q.contains("বের হয়ে") || q.contains("বের হও") || q.contains("বেরোও") ||
+            q.contains("হোমে যাও") || q.contains("ব্যাক") || q.contains("পিছনে যাও") || q.contains("পেছনে যাও") || q.contains("ফিরে যাও") ||
+            q.contains("back") || q.contains("home") || q.contains("ব্যাটারি কত") || q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে")
         if (!likelyInstant) return false
 
         viewModelScope.launch {
