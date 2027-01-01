@@ -42,7 +42,7 @@ import kotlin.math.sqrt
 private const val TAG = "GeminiLiveClient"
 private const val INPUT_SAMPLE_RATE = 16000
 private const val OUTPUT_SAMPLE_RATE = 24000
-private const val MIC_CHUNK_BYTES = 1280 // 40ms smooth 16kHz 16-bit mono PCM (halves WS/GC overhead)
+private const val MIC_CHUNK_BYTES = 960 // 30ms ultra-fast 16kHz 16-bit mono PCM
 
 /**
  * Full-duplex Google Gemini Live API client (BidiGenerateContent over WebSocket).
@@ -370,9 +370,9 @@ class GeminiLiveClient {
                             put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                             put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                             if (includeVadPadding) {
-                                put("prefixPaddingMs", 45)
+                                put("prefixPaddingMs", 35)
                             }
-                            put("silenceDurationMs", 100)
+                            put("silenceDurationMs", 75)
                         })
                     })
                     if (includeTools && toolsJson != null && toolsJson.length() > 0) {
@@ -825,7 +825,7 @@ class GeminiLiveClient {
                         }
                         continue
                     }
-                    val pcm = pcmOutQueue.poll(15, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(8, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         if (flushRequested.get()) continue
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
@@ -833,7 +833,7 @@ class GeminiLiveClient {
                         track.write(boosted, 0, boosted.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 220L) || elapsed > 1400L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 140L) || elapsed > 1100L
                         if (readyToReopen) {
                             serverTurnComplete.set(false)
                             _isSpeaking.value = false

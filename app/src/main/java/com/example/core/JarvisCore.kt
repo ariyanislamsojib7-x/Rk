@@ -1216,7 +1216,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val sysPrompt = buildString {
             append("You are ${s.assistantName} (Tasfiya Ai), ${s.ownerName}'s loyal female AI voice assistant. ")
             append("Listen completely to everything the user says without cutting off short or long sentences, and speak ONLY in a warm natural female voice. $langInstruction ")
-            append("CRITICAL SPEED: Start speaking your answer INSTANTLY in 1 short crisp sentence—zero delay, zero filler. If the user interrupts you while speaking, stop immediately and answer the NEW message right away. ")
+            append("CRITICAL SPEED: Answer INSTANTLY in 1 very short sentence (max 8-12 words)—zero delay, zero filler. Trigger phone-control tools on the very first token. If interrupted, stop immediately and answer the NEW message right away. ")
             append("For normal conversation or general questions, answer directly in voice WITHOUT calling any tool. ")
             append("For ANY phone-control request, call the matching tool IMMEDIATELY—do not just describe it: ")
             append("open_settings (sections: main, wifi, bluetooth, display, sound, battery, storage, apps, notifications, location, security, privacy, vpn, about, developer, unknown_apps, accessibility, data, hotspot), ")
@@ -1475,7 +1475,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 150L,
+            silenceTimeoutMs = 120L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 10_000L,
             onWavReady = { wavBytes ->
@@ -1487,7 +1487,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch {
                     if (_handsFreeActive.value || sessionContinuousActive) {
                         _phase.value = AssistantPhase.IDLE
-                        scheduleNextListen(80L)
+                        scheduleNextListen(30L)
                     } else {
                         _phase.value = AssistantPhase.IDLE
                         _activeStatusLine.value = ""
@@ -2738,7 +2738,14 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         if (endTriggers.any { q.endsWith(it) }) return true
         val exactTriggers = listOf(
             "home", "back", "হোম", "ব্যাক", "পিছনে", "পেছনে", "স্ক্রিনশট", "screenshot",
-            "রিসেন্ট", "recents", "exit", "বের", "সাইলেন্ট", "silent"
+            "রিসেন্ট", "recents", "exit", "বের", "সাইলেন্ট", "silent", "ভাইব্রেট", "vibrate",
+            "টর্চ অন", "টর্চ অফ", "ফ্ল্যাশলাইট অন", "ফ্ল্যাশলাইট অফ", "ফ্ল্যাশ অন", "ফ্ল্যাশ অফ",
+            "ওয়াইফাই অন", "ওয়াইফাই অফ", "ওয়াইফাই অন", "ওয়াইফাই অফ",
+            "ব্লুটুথ অন", "ব্লুটুথ অফ", "ডাটা অন", "ডাটা অফ", "হটস্পট অন", "হটস্পট অফ",
+            "লোকেশন অন", "লোকেশন অফ", "ফ্লাইট মোড অন", "ফ্লাইট মোড অফ", "ডার্ক মোড অন", "ডার্ক মোড অফ",
+            "স্ক্রল ডাউন", "স্ক্রল আপ", "নিচে নামো", "উপরে উঠাও", "সাউন্ড ফুল", "ভলিউম ফুল",
+            "ডাউনলোড", "downloads", "পরের ভিডিও", "আগের ভিডিও", "পরের গান", "আগের গান",
+            "কয়টা বাজে", "কয়টা বাজে", "ব্যাটারি কত"
         )
         if (q in exactTriggers) return true
         if ((q.startsWith("open ") || q.startsWith("close ") || q.startsWith("exit ") || q.startsWith("tap ") || q.startsWith("click ")) && q.split(" ").size in 2..3) {

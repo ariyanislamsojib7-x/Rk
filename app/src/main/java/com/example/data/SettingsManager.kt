@@ -42,9 +42,9 @@ val GEMINI_PREBUILT_VOICES = listOf(
 )
 
 enum class CharacterBackground(val label: String, val subtitle: String) {
-    PURPLE_ROOM("Main Room", "Violet butterfly bedroom studio"),
-    STARLIGHT_BALCONY("Starlight Balcony", "Night skyline with crescent moon"),
-    AURORA_STUDIO("Aurora Studio", "Pastel aurora & glowing desk")
+    PURPLE_ROOM("Galaxy Room", "Purple galaxy ceiling gaming desk"),
+    STARLIGHT_BALCONY("Moon Bedroom", "Dreamy bedroom with sleeping kitten"),
+    AURORA_STUDIO("Moon Balcony", "Moonlit swing chair & sleeping kitten")
 }
 
 enum class CharacterAvatar(val label: String) {

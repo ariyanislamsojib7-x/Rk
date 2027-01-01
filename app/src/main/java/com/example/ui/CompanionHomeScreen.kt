@@ -158,9 +158,11 @@ fun CompanionHomeScreen(
         activeTz.getDisplayName(activeTz.inDaylightTime(Date(nowMs)), TimeZone.SHORT, Locale.US)
     }
 
-    val glowBlue = Color(0xFF38BDF8)
-    val deepNavy = Color(0xFF070C1F)
-    val activeAccent = if (handsFreeActive) StatusEmerald else glowBlue
+    val themeAccent = MaterialTheme.colorScheme.primary
+    val themeSecondary = MaterialTheme.colorScheme.secondary
+    val themeTertiary = MaterialTheme.colorScheme.tertiary
+    val themeDarkBg = MaterialTheme.colorScheme.background
+    val activeAccent = if (handsFreeActive) StatusEmerald else themeAccent
     val crispShadow = Shadow(color = Color.Black.copy(alpha = 0.78f), offset = Offset(0f, 3f), blurRadius = 10f)
 
     val infinite = rememberInfiniteTransition(label = "taspiya_home_anim")
@@ -185,7 +187,7 @@ fun CompanionHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(deepNavy)
+            .background(themeDarkBg)
     ) {
         // Layer 1: Dynamic room backdrop selected in Character Studio (fills behind status & nav bars seamlessly!)
         TasfiaAnimatedBackdrop(background = settings.characterBackground)
@@ -196,10 +198,10 @@ fun CompanionHomeScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0xFF0A1026).copy(alpha = 0.42f),
-                        0.16f to Color(0xFF141236).copy(alpha = 0.16f),
-                        0.82f to Color(0xFF121030).copy(alpha = 0.18f),
-                        1.0f to Color(0xFF080D22).copy(alpha = 0.48f)
+                        0.0f to themeDarkBg.copy(alpha = 0.44f),
+                        0.16f to themeDarkBg.copy(alpha = 0.16f),
+                        0.82f to themeDarkBg.copy(alpha = 0.18f),
+                        1.0f to themeDarkBg.copy(alpha = 0.50f)
                     )
                 )
         )
@@ -251,8 +253,8 @@ fun CompanionHomeScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFF0B142C).copy(alpha = 0.68f),
-                        border = BorderStroke(1.6.dp, glowBlue.copy(alpha = 0.85f)),
+                        color = themeDarkBg.copy(alpha = 0.70f),
+                        border = BorderStroke(1.6.dp, themeAccent.copy(alpha = 0.88f)),
                         modifier = Modifier.size(48.dp)
                     ) {
                         IconButton(
@@ -262,7 +264,7 @@ fun CompanionHomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Menu,
                                 contentDescription = "Open menu",
-                                tint = glowBlue,
+                                tint = themeAccent,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -283,7 +285,7 @@ fun CompanionHomeScreen(
                                 val y = (size.height - bh) / 2f
                                 drawRoundRect(
                                     brush = Brush.verticalGradient(
-                                        listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFF2563EB))
+                                        listOf(themeAccent, themeSecondary, themeTertiary)
                                     ),
                                     topLeft = Offset(x, y),
                                     size = Size(barW, bh),
@@ -308,8 +310,8 @@ fun CompanionHomeScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFF0B142C).copy(alpha = 0.68f),
-                        border = BorderStroke(1.6.dp, glowBlue.copy(alpha = 0.85f)),
+                        color = themeDarkBg.copy(alpha = 0.70f),
+                        border = BorderStroke(1.6.dp, themeAccent.copy(alpha = 0.88f)),
                         modifier = Modifier.size(48.dp)
                     ) {
                         IconButton(
@@ -319,7 +321,7 @@ fun CompanionHomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
                                 contentDescription = "Open Code & Project Builder",
-                                tint = glowBlue,
+                                tint = themeAccent,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -364,8 +366,8 @@ fun CompanionHomeScreen(
                 if (screenSharing) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFF0A1736).copy(alpha = 0.86f),
-                        border = BorderStroke(1.2.dp, Color(0xFF38BDF8)),
+                        color = themeDarkBg.copy(alpha = 0.86f),
+                        border = BorderStroke(1.2.dp, themeAccent),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 12.dp, top = 8.dp)
@@ -403,8 +405,8 @@ fun CompanionHomeScreen(
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                0.0f to Color(0xFF0A1026).copy(alpha = 0.34f),
-                                0.55f to Color(0xFF0A1026).copy(alpha = 0.12f),
+                                0.0f to themeDarkBg.copy(alpha = 0.34f),
+                                0.55f to themeDarkBg.copy(alpha = 0.12f),
                                 1.0f to Color.Transparent
                             )
                         )
@@ -419,8 +421,8 @@ fun CompanionHomeScreen(
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                0.45f to Color(0xFF080D22).copy(alpha = 0.12f),
-                                1.0f to Color(0xFF080D22).copy(alpha = 0.36f)
+                                0.45f to themeDarkBg.copy(alpha = 0.12f),
+                                1.0f to themeDarkBg.copy(alpha = 0.36f)
                             )
                         )
                 )
@@ -545,8 +547,8 @@ fun CompanionHomeScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFF0A142E).copy(alpha = 0.72f),
-                        border = BorderStroke(1.6.dp, glowBlue.copy(alpha = 0.88f)),
+                        color = themeDarkBg.copy(alpha = 0.72f),
+                        border = BorderStroke(1.6.dp, themeAccent.copy(alpha = 0.88f)),
                         modifier = Modifier.size(52.dp)
                     ) {
                         IconButton(
@@ -556,7 +558,7 @@ fun CompanionHomeScreen(
                             Icon(
                                 imageVector = Icons.Outlined.PhotoCamera,
                                 contentDescription = "Camera Vision",
-                                tint = glowBlue,
+                                tint = themeAccent,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -604,8 +606,8 @@ fun CompanionHomeScreen(
                                     Brush.radialGradient(
                                         colors = listOf(
                                             activeAccent.copy(alpha = if (handsFreeActive) 0.56f else 0.34f),
-                                            Color(0xFF0A1736).copy(alpha = 0.88f),
-                                            Color(0xFF060B1D).copy(alpha = 0.92f)
+                                            themeDarkBg.copy(alpha = 0.88f),
+                                            themeDarkBg.copy(alpha = 0.94f)
                                         )
                                     )
                                 )
@@ -624,7 +626,7 @@ fun CompanionHomeScreen(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val strokePx = 4.dp.toPx()
                                 drawArc(
-                                    color = Color(0xFF38BDF8),
+                                    color = themeAccent,
                                     startAngle = -90f,
                                     sweepAngle = holdProgress * 360f,
                                     useCenter = false,
@@ -638,8 +640,8 @@ fun CompanionHomeScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFF0A142E).copy(alpha = 0.72f),
-                        border = BorderStroke(1.6.dp, glowBlue.copy(alpha = 0.88f)),
+                        color = themeDarkBg.copy(alpha = 0.72f),
+                        border = BorderStroke(1.6.dp, themeAccent.copy(alpha = 0.88f)),
                         modifier = Modifier.size(52.dp)
                     ) {
                         IconButton(
@@ -649,7 +651,7 @@ fun CompanionHomeScreen(
                             Icon(
                                 imageVector = Icons.Outlined.ChatBubbleOutline,
                                 contentDescription = "Open Chat",
-                                tint = glowBlue,
+                                tint = themeAccent,
                                 modifier = Modifier.size(23.dp)
                             )
                         }
@@ -711,19 +713,19 @@ private fun ScreenShareOptionsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141132),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = {
             Icon(
                 imageVector = if (screenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
                 contentDescription = null,
-                tint = if (screenSharing) Color(0xFFF87171) else Color(0xFF38BDF8),
+                tint = if (screenSharing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(32.dp)
             )
         },
         title = {
             Text(
                 text = if (screenSharing) "লাইভ স্ক্রিন শেয়ার চালু আছে" else "স্ক্রিন শেয়ার অপশন",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
@@ -734,7 +736,7 @@ private fun ScreenShareOptionsDialog(
                 } else {
                     "স্ক্রিন শেয়ার চালু করলে Tasfiya Ai আপনার স্ক্রিনে কী হচ্ছে তা লাইভ দেখতে পারবে, প্রশ্ন করলে সাথে সাথে উত্তর দেবে এবং আপনার কথা অনুযায়ী স্ক্রিন নিয়ন্ত্রণ করতে পারবে।"
                 },
-                color = Color.White.copy(alpha = 0.88f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium
             )
         },
@@ -742,8 +744,8 @@ private fun ScreenShareOptionsDialog(
             Button(
                 onClick = if (screenSharing) onStopScreenShare else onStartScreenShare,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (screenSharing) Color(0xFFDC2626) else Color(0xFF2563EB),
-                    contentColor = Color.White
+                    containerColor = if (screenSharing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    contentColor = if (screenSharing) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)

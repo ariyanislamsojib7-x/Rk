@@ -79,7 +79,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 fun backgroundDrawableRes(bg: CharacterBackground): Int = when (bg) {
-    CharacterBackground.PURPLE_ROOM -> R.drawable.taspiya_home_hero
+    CharacterBackground.PURPLE_ROOM -> R.drawable.bg_tasfia_galaxy_room
     CharacterBackground.STARLIGHT_BALCONY -> R.drawable.bg_tasfia_starlight
     CharacterBackground.AURORA_STUDIO -> R.drawable.bg_tasfia_aurora
 }
@@ -235,7 +235,7 @@ fun TasfiaAnimatedBackdrop(
         alignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .blur(if (background == CharacterBackground.PURPLE_ROOM) 22.dp else 4.dp)
+            .blur(3.dp)
     )
 }
 
@@ -256,7 +256,8 @@ fun TasfiaCharacterStage(
     onCharacterTap: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val accent = poseAccentColor(pose)
+    val baseAccent = poseAccentColor(pose)
+    val accent = if (pose == TasfiaPose.NORMAL) MaterialTheme.colorScheme.primary else baseAccent
     val heroRes = avatarDrawableRes(settings.characterAvatar)
     val blinkSpec = remember(settings.characterAvatar) { blinkOverlayFor(settings.characterAvatar) }
     val hairSpec = remember(settings.characterAvatar) { hairOverlayFor(settings.characterAvatar) }
