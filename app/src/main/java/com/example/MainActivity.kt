@@ -528,6 +528,36 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                             jarvisCore.settingsManager.removeCartesiaVoice(voiceId)
                         }
                     },
+                    onAddOrUpdateCartesiaKey = { preset, setActive, delta, logNote ->
+                        scope.launch {
+                            jarvisCore.settingsManager.addOrUpdateCartesiaKey(preset, setActive, delta, logNote)
+                        }
+                    },
+                    onSelectCartesiaKey = { keyId ->
+                        scope.launch {
+                            jarvisCore.settingsManager.selectCartesiaKey(keyId)
+                        }
+                    },
+                    onRemoveCartesiaKey = { keyId ->
+                        scope.launch {
+                            jarvisCore.settingsManager.removeCartesiaKey(keyId)
+                        }
+                    },
+                    onAdjustCartesiaCredits = { keyId, amount, isAddAmount, newAdminKey ->
+                        scope.launch {
+                            jarvisCore.settingsManager.adjustCartesiaCredits(keyId, amount, isAddAmount, newAdminKey)
+                        }
+                    },
+                    onApplyCartesiaLiveBalance = { keyId, remainingCredits, agentCents, errorText ->
+                        scope.launch {
+                            jarvisCore.settingsManager.applyCartesiaLiveBalance(keyId, remainingCredits, agentCents, errorText)
+                        }
+                    },
+                    onRecordCartesiaUsage = { apiKey, estimatedDeducted, charCount, liveRemaining, agentCents ->
+                        scope.launch {
+                            jarvisCore.settingsManager.recordCartesiaGenerationUsage(apiKey, estimatedDeducted, charCount, liveRemaining, agentCents)
+                        }
+                    },
                     onClearCartesiaSession = {
                         scope.launch {
                             jarvisCore.settingsManager.clearCartesiaSession()

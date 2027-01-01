@@ -82,7 +82,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ai.GeminiService
 import com.example.data.AssistantSettings
+import com.example.data.CartesiaApiKeyPreset
+import com.example.data.CartesiaCreditEvent
 import com.example.data.CartesiaVoicePreset
+import com.example.data.deserializeCartesiaCreditLogs
+import com.example.data.deserializeCartesiaKeys
 import com.example.data.deserializeCartesiaVoices
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCoral
@@ -117,6 +121,12 @@ fun VoiceRecorderStudioTab(
     onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean, language: String) -> Unit,
     onSelectCartesiaVoice: (voiceId: String, voiceName: String) -> Unit = { _, _ -> },
     onRemoveCartesiaVoice: (voiceId: String) -> Unit = {},
+    onAddOrUpdateCartesiaKey: (preset: CartesiaApiKeyPreset, setActive: Boolean, delta: Long, logNote: String?) -> Unit = { _, _, _, _ -> },
+    onSelectCartesiaKey: (keyId: String) -> Unit = {},
+    onRemoveCartesiaKey: (keyId: String) -> Unit = {},
+    onAdjustCartesiaCredits: (keyId: String, amount: Long, isAddAmount: Boolean, newAdminKey: String?) -> Unit = { _, _, _, _ -> },
+    onApplyCartesiaLiveBalance: (keyId: String, remainingCredits: Long, agentCents: Long, errorText: String) -> Unit = { _, _, _, _ -> },
+    onRecordCartesiaUsage: (apiKey: String, estimatedDeducted: Long, charCount: Int, liveRemaining: Long?, agentCents: Long) -> Unit = { _, _, _, _, _ -> },
     onClearCartesiaSession: () -> Unit
 ) {
     val context = LocalContext.current
@@ -138,15 +148,36 @@ fun VoiceRecorderStudioTab(
     var importIsMale by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
 
-    // Cartesia AI form state (supports multiple saved Voice IDs)
-    var cartesiaKeyDraft by remember(settings.cartesiaApiKey) { mutableStateOf(settings.cartesiaApiKey) }
+    // Cartesia AI form state (supports multiple API keys + credit tracking + multiple Voice IDs)
     var cartesiaVoiceDraft by remember { mutableStateOf(settings.cartesiaVoiceId) }
     var cartesiaLabelDraft by remember { mutableStateOf("") }
-    var showCartesiaKey by remember { mutableStateOf(false) }
     var verifyingCartesia by remember { mutableStateOf(false) }
     var cartesiaStatusMsg by remember { mutableStateOf<String?>(null) }
     var cartesiaErrorMsg by remember { mutableStateOf<String?>(null) }
+    var cartesiaCreditFeedback by remember { mutableStateOf<String?>(null) }
     var cartesiaTextDraft by remember { mutableStateOf("") }
+    val savedCartesiaKeys = remember(settings.cartesiaSavedKeysJson, settings.cartesiaApiKey) {
+        val list = deserializeCartesiaKeys(settings.cartesiaSavedKeysJson).toMutableList()
+        if (list.isEmpty() && settings.cartesiaApiKey.isNotBlank()) {
+            list.add(
+                CartesiaApiKeyPreset(
+                    id = "ck_legacy",
+                    label = "Key 1",
+                    apiKey = settings.cartesiaApiKey
+                )
+            )
+        }
+        list.toList()
+    }
+    val activeCartesiaKeyPreset = remember(savedCartesiaKeys, settings.cartesiaActiveKeyId, settings.cartesiaApiKey) {
+        savedCartesiaKeys.firstOrNull { it.id == settings.cartesiaActiveKeyId }
+            ?: savedCartesiaKeys.firstOrNull { it.apiKey == settings.cartesiaApiKey }
+            ?: savedCartesiaKeys.firstOrNull()
+    }
+    val activeCartesiaApiKey = activeCartesiaKeyPreset?.apiKey ?: settings.cartesiaApiKey
+    val cartesiaCreditLogs = remember(settings.cartesiaCreditLogJson) {
+        deserializeCartesiaCreditLogs(settings.cartesiaCreditLogJson)
+    }
     val savedCartesiaVoices = remember(settings.cartesiaSavedVoicesJson, settings.cartesiaVoiceId, settings.cartesiaVoiceName, settings.cartesiaVerified) {
         val list = deserializeCartesiaVoices(settings.cartesiaSavedVoicesJson).toMutableList()
         if (settings.cartesiaVerified && settings.cartesiaVoiceId.isNotBlank() &&
@@ -629,7 +660,7 @@ fun VoiceRecorderStudioTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Cartesia AI (Free / Paid)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    if (settings.cartesiaVerified) {
+                    if (settings.cartesiaVerified && activeCartesiaApiKey.isNotBlank()) {
                         Surface(shape = RoundedCornerShape(999.dp), color = StatusEmerald.copy(alpha = 0.16f)) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -646,25 +677,18 @@ fun VoiceRecorderStudioTab(
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = cartesiaKeyDraft,
-                    onValueChange = { cartesiaKeyDraft = it; cartesiaErrorMsg = null },
-                    label = { Text("Cartesia API Key") },
-                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = {
-                        IconButton(onClick = { showCartesiaKey = !showCartesiaKey }) {
-                            Icon(
-                                if (showCartesiaKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle key visibility"
-                            )
-                        }
-                    },
-                    visualTransformation = if (showCartesiaKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("cartesia_api_key_input")
+                Spacer(Modifier.height(8.dp))
+                CartesiaMultiKeyCreditSection(
+                    savedKeys = savedCartesiaKeys,
+                    activeKeyId = activeCartesiaKeyPreset?.id.orEmpty(),
+                    creditLogs = cartesiaCreditLogs,
+                    onAddOrUpdateKey = onAddOrUpdateCartesiaKey,
+                    onSelectKey = onSelectCartesiaKey,
+                    onRemoveKey = onRemoveCartesiaKey,
+                    onAdjustCredits = onAdjustCartesiaCredits,
+                    onApplyLiveBalance = onApplyCartesiaLiveBalance
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = cartesiaVoiceDraft,
                     onValueChange = { cartesiaVoiceDraft = it; cartesiaErrorMsg = null },
@@ -686,14 +710,18 @@ fun VoiceRecorderStudioTab(
                         enabled = !verifyingCartesia,
                         onClick = {
                             scope.launch {
+                                if (activeCartesiaApiKey.isBlank()) {
+                                    cartesiaErrorMsg = "প্রথমে উপরে একটি Cartesia API Key যোগ করুন।"
+                                    return@launch
+                                }
                                 verifyingCartesia = true
                                 cartesiaErrorMsg = null
                                 cartesiaStatusMsg = null
                                 val targetId = cartesiaVoiceDraft.trim()
-                                val res = CartesiaAiClient.verifyVoice(cartesiaKeyDraft, targetId)
+                                val res = CartesiaAiClient.verifyVoice(activeCartesiaApiKey, targetId)
                                 if (res.ok) {
                                     val finalName = cartesiaLabelDraft.trim().ifBlank { res.voiceName }
-                                    onSaveCartesiaSession(cartesiaKeyDraft, targetId, finalName, true, res.language)
+                                    onSaveCartesiaSession(activeCartesiaApiKey, targetId, finalName, true, res.language)
                                     cartesiaStatusMsg = "Saved & selected: $finalName" +
                                         (if (res.language.isNotBlank()) " (${res.language})" else "")
                                     cartesiaVoiceDraft = ""
@@ -712,18 +740,18 @@ fun VoiceRecorderStudioTab(
                             Text(if (savedCartesiaVoices.isEmpty()) "Connect & Verify" else "Add & Verify Voice")
                         }
                     }
-                    if (settings.cartesiaVerified || settings.cartesiaApiKey.isNotBlank()) {
+                    if (settings.cartesiaVerified || activeCartesiaApiKey.isNotBlank()) {
                         OutlinedButton(
                             onClick = {
                                 onClearCartesiaSession()
-                                cartesiaKeyDraft = ""
                                 cartesiaVoiceDraft = ""
                                 cartesiaLabelDraft = ""
                                 cartesiaStatusMsg = null
                                 cartesiaErrorMsg = null
+                                cartesiaCreditFeedback = null
                             },
                             modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Clear") }
+                        ) { Text("Clear All") }
                     }
                 }
                 cartesiaStatusMsg?.let {
@@ -819,26 +847,59 @@ fun VoiceRecorderStudioTab(
                 )
                 if (cartesiaTextDraft.isNotBlank()) {
                     val activeLabel = settings.cartesiaVoiceName.ifBlank { "Cartesia AI" }
+                    val estCredits = CartesiaAiClient.estimateCreditsForText(cartesiaTextDraft)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "আনুমানিক ক্রেডিট খরচ: ~$estCredits cr (${cartesiaTextDraft.trim().length} chars)" +
+                            (activeCartesiaKeyPreset?.let { k ->
+                                if (k.remainingCredits >= 0L) " • ${k.label} বাকি: ${k.remainingCredits}" else " • Key: ${k.label}"
+                            } ?: ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusAmber
+                    )
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
-                        enabled = !isProcessing && settings.cartesiaVerified && settings.cartesiaVoiceId.isNotBlank(),
+                        enabled = !isProcessing && settings.cartesiaVerified && settings.cartesiaVoiceId.isNotBlank() && activeCartesiaApiKey.isNotBlank(),
                         onClick = {
                             scope.launch {
                                 isProcessing = true
                                 processingLabel = "Generating with $activeLabel…"
                                 statusError = null
+                                cartesiaCreditFeedback = null
                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                                 val outFile = File(DeviceUtilitiesEngine.recordingsDir(context), "CARTESIA_${stamp}.wav")
-                                CartesiaAiClient.synthesizeToWav(
-                                    apiKey = settings.cartesiaApiKey,
+                                val keyToUse = activeCartesiaApiKey
+                                val adminCheckKey = activeCartesiaKeyPreset?.adminKey?.ifBlank {
+                                    if (keyToUse.startsWith("sk_car_admin_")) keyToUse else ""
+                                }.orEmpty()
+                                CartesiaAiClient.synthesizeWithUsage(
+                                    apiKey = keyToUse,
                                     voiceId = settings.cartesiaVoiceId,
                                     transcript = cartesiaTextDraft,
                                     outputFile = outFile
-                                ).onSuccess { f ->
-                                    lastConvertedFile = f
+                                ).onSuccess { res ->
+                                    var liveRem: Long? = null
+                                    var agentCents = -1L
+                                    if (adminCheckKey.isNotBlank()) {
+                                        val bal = CartesiaAiClient.fetchBalance(adminCheckKey)
+                                        if (bal.ok) {
+                                            liveRem = bal.remainingCredits
+                                            agentCents = bal.remainingAgentCents
+                                        }
+                                    }
+                                    onRecordCartesiaUsage(keyToUse, res.estimatedCredits, res.charCount, liveRem, agentCents)
+                                    val prevRem = activeCartesiaKeyPreset?.remainingCredits ?: -1L
+                                    val actualDeducted = if (liveRem != null && prevRem >= 0L && prevRem >= liveRem) prevRem - liveRem else res.estimatedCredits
+                                    val nextRem = liveRem ?: if (prevRem >= 0L) (prevRem - res.estimatedCredits).coerceAtLeast(0L) else -1L
+                                    cartesiaCreditFeedback = buildString {
+                                        append(if (liveRem != null) "লাইভ ক্রেডিট কেটেছে: " else "ক্রেডিট কেটেছে: ")
+                                        append("-$actualDeducted cr")
+                                        if (nextRem >= 0L) append(" • বাকি: $nextRem cr")
+                                    }
+                                    lastConvertedFile = res.file
                                     lastTranscript = cartesiaTextDraft.trim()
                                     refreshRecordings()
-                                    togglePlayback(f)
+                                    togglePlayback(res.file)
                                 }.onFailure {
                                     statusError = it.localizedMessage ?: "Cartesia generation failed."
                                 }
@@ -851,6 +912,10 @@ fun VoiceRecorderStudioTab(
                         Spacer(Modifier.width(8.dp))
                         Text("Generate with $activeLabel")
                     }
+                }
+                cartesiaCreditFeedback?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = StatusEmerald)
                 }
             }
         }
@@ -1026,15 +1091,37 @@ fun VoiceRecorderStudioTab(
                                             } else {
                                                 lastTranscript = transcript
                                                 val outFile = File(recDir, "CARTESIA_${stamp}.wav")
-                                                CartesiaAiClient.synthesizeToWav(
-                                                    apiKey = settings.cartesiaApiKey,
+                                                val keyToUse = activeCartesiaApiKey
+                                                val adminCheckKey = activeCartesiaKeyPreset?.adminKey?.ifBlank {
+                                                    if (keyToUse.startsWith("sk_car_admin_")) keyToUse else ""
+                                                }.orEmpty()
+                                                CartesiaAiClient.synthesizeWithUsage(
+                                                    apiKey = keyToUse,
                                                     voiceId = settings.cartesiaVoiceId,
                                                     transcript = transcript,
                                                     outputFile = outFile
-                                                ).onSuccess { f ->
-                                                    lastConvertedFile = f
+                                                ).onSuccess { res ->
+                                                    var liveRem: Long? = null
+                                                    var agentCents = -1L
+                                                    if (adminCheckKey.isNotBlank()) {
+                                                        val bal = CartesiaAiClient.fetchBalance(adminCheckKey)
+                                                        if (bal.ok) {
+                                                            liveRem = bal.remainingCredits
+                                                            agentCents = bal.remainingAgentCents
+                                                        }
+                                                    }
+                                                    onRecordCartesiaUsage(keyToUse, res.estimatedCredits, res.charCount, liveRem, agentCents)
+                                                    val prevRem = activeCartesiaKeyPreset?.remainingCredits ?: -1L
+                                                    val actualDeducted = if (liveRem != null && prevRem >= 0L && prevRem >= liveRem) prevRem - liveRem else res.estimatedCredits
+                                                    val nextRem = liveRem ?: if (prevRem >= 0L) (prevRem - res.estimatedCredits).coerceAtLeast(0L) else -1L
+                                                    cartesiaCreditFeedback = buildString {
+                                                        append(if (liveRem != null) "লাইভ ক্রেডিট কেটেছে: " else "ক্রেডিট কেটেছে: ")
+                                                        append("-$actualDeducted cr")
+                                                        if (nextRem >= 0L) append(" • বাকি: $nextRem cr")
+                                                    }
+                                                    lastConvertedFile = res.file
                                                     refreshRecordings()
-                                                    togglePlayback(f)
+                                                    togglePlayback(res.file)
                                                 }.onFailure { err ->
                                                     statusError = err.localizedMessage ?: "Cartesia synthesis failed."
                                                     refreshRecordings()

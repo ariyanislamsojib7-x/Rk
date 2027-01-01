@@ -86,6 +86,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ai.GeminiService
 import com.example.data.AssistantSettings
+import com.example.data.CartesiaApiKeyPreset
 import com.example.data.ClipboardEntity
 import com.example.data.LoanEntity
 import com.example.ui.theme.StatusAmber
@@ -108,6 +109,12 @@ fun UtilitiesHubScreen(
     onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean, language: String) -> Unit = { _, _, _, _, _ -> },
     onSelectCartesiaVoice: (voiceId: String, voiceName: String) -> Unit = { _, _ -> },
     onRemoveCartesiaVoice: (voiceId: String) -> Unit = {},
+    onAddOrUpdateCartesiaKey: (preset: CartesiaApiKeyPreset, setActive: Boolean, delta: Long, logNote: String?) -> Unit = { _, _, _, _ -> },
+    onSelectCartesiaKey: (keyId: String) -> Unit = {},
+    onRemoveCartesiaKey: (keyId: String) -> Unit = {},
+    onAdjustCartesiaCredits: (keyId: String, amount: Long, isAddAmount: Boolean, newAdminKey: String?) -> Unit = { _, _, _, _ -> },
+    onApplyCartesiaLiveBalance: (keyId: String, remainingCredits: Long, agentCents: Long, errorText: String) -> Unit = { _, _, _, _ -> },
+    onRecordCartesiaUsage: (apiKey: String, estimatedDeducted: Long, charCount: Int, liveRemaining: Long?, agentCents: Long) -> Unit = { _, _, _, _, _ -> },
     onClearCartesiaSession: () -> Unit = {},
     loans: List<LoanEntity>,
     clipboardItems: List<ClipboardEntity>,
@@ -162,6 +169,12 @@ fun UtilitiesHubScreen(
                 onSaveCartesiaSession = onSaveCartesiaSession,
                 onSelectCartesiaVoice = onSelectCartesiaVoice,
                 onRemoveCartesiaVoice = onRemoveCartesiaVoice,
+                onAddOrUpdateCartesiaKey = onAddOrUpdateCartesiaKey,
+                onSelectCartesiaKey = onSelectCartesiaKey,
+                onRemoveCartesiaKey = onRemoveCartesiaKey,
+                onAdjustCartesiaCredits = onAdjustCartesiaCredits,
+                onApplyCartesiaLiveBalance = onApplyCartesiaLiveBalance,
+                onRecordCartesiaUsage = onRecordCartesiaUsage,
                 onClearCartesiaSession = onClearCartesiaSession
             )
             2 -> ClipboardManagerTab(

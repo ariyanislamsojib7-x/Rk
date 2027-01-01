@@ -19,6 +19,21 @@ data class CartesiaVerifyResult(
     val errorMessage: String? = null
 )
 
+data class CartesiaBalanceResult(
+    val ok: Boolean,
+    val remainingCredits: Long = -1L,
+    val remainingAgentCents: Long = -1L,
+    val asOf: String = "",
+    val requiresAdminKey: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class CartesiaSynthesisOutput(
+    val file: File,
+    val charCount: Int,
+    val estimatedCredits: Long
+)
+
 /**
  * Real Cartesia AI REST client (works on both Free & Paid Cartesia plans).
  *
@@ -129,13 +144,95 @@ object CartesiaAiClient {
         )
     }
 
+    /**
+     * Estimates credits deducted by Cartesia Sonic TTS (~1 credit per character).
+     */
+    fun estimateCreditsForText(transcript: String): Long =
+        transcript.trim().length.toLong().coerceAtLeast(1L)
+
+    /**
+     * Fetches the real live credit balance from `GET https://api.cartesia.ai/balance`.
+     * Note: Cartesia requires an Admin API Key (`sk_car_admin_...`) for `/balance`.
+     */
+    suspend fun fetchBalance(key: String): CartesiaBalanceResult = withContext(Dispatchers.IO) {
+        val cleanKey = key.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext CartesiaBalanceResult(ok = false, errorMessage = "No API key provided.")
+        }
+
+        var lastCode = 0
+        var lastBody = ""
+        for (useXApiKey in listOf(false, true)) {
+            val req = Request.Builder()
+                .url("$BASE_URL/balance")
+                .get()
+                .header("Cartesia-Version", CARTESIA_VERSION)
+                .apply {
+                    if (useXApiKey) header("X-API-Key", cleanKey)
+                    else header("Authorization", "Bearer $cleanKey")
+                }
+                .build()
+
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    lastCode = resp.code
+                    lastBody = body
+                    if (resp.isSuccessful) {
+                        val json = runCatching { JSONObject(body) }.getOrNull()
+                        val remaining = json?.optLong("remaining_credits", -1L) ?: -1L
+                        val agentCents = json?.optLong("remaining_agent_cents", -1L) ?: -1L
+                        val asOf = json?.optString("as_of").orEmpty()
+                        return@withContext CartesiaBalanceResult(
+                            ok = remaining >= 0L,
+                            remainingCredits = remaining,
+                            remainingAgentCents = agentCents,
+                            asOf = asOf,
+                            errorMessage = if (remaining < 0L) "Balance field missing in response." else null
+                        )
+                    }
+                    if (resp.code != 401 && resp.code != 403) {
+                        return@withContext CartesiaBalanceResult(
+                            ok = false,
+                            errorMessage = formatHttpError(resp.code, body)
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                return@withContext CartesiaBalanceResult(
+                    ok = false,
+                    errorMessage = "Network error: ${e.localizedMessage ?: "Check internet"}"
+                )
+            }
+        }
+
+        val needsAdmin = (lastCode == 401 || lastCode == 403) && !cleanKey.startsWith("sk_car_admin_")
+        CartesiaBalanceResult(
+            ok = false,
+            requiresAdminKey = needsAdmin,
+            errorMessage = if (needsAdmin) {
+                "Live /balance needs a Cartesia Admin API Key (sk_car_admin_...). Standard keys track ~1 credit/char locally."
+            } else {
+                formatHttpError(lastCode, lastBody)
+            }
+        )
+    }
+
     suspend fun synthesizeToWav(
         apiKey: String,
         voiceId: String,
         transcript: String,
         outputFile: File,
         languageHint: String? = null
-    ): Result<File> = withContext(Dispatchers.IO) {
+    ): Result<File> = synthesizeWithUsage(apiKey, voiceId, transcript, outputFile, languageHint).map { it.file }
+
+    suspend fun synthesizeWithUsage(
+        apiKey: String,
+        voiceId: String,
+        transcript: String,
+        outputFile: File,
+        languageHint: String? = null
+    ): Result<CartesiaSynthesisOutput> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val cleanVoice = voiceId.trim()
         val cleanText = transcript.trim()
@@ -211,7 +308,14 @@ object CartesiaAiClient {
                         if (bytes != null && bytes.size > 44) {
                             cachedCombo = combo
                             val finalFile = saveNormalizedAudio(bytes, outputFile, combo.targetExt, 44100)
-                            return@withContext Result.success(finalFile)
+                            val chars = cleanText.length
+                            return@withContext Result.success(
+                                CartesiaSynthesisOutput(
+                                    file = finalFile,
+                                    charCount = chars,
+                                    estimatedCredits = chars.toLong().coerceAtLeast(1L)
+                                )
+                            )
                         }
                         lastError = "Cartesia returned empty audio."
                     } else {

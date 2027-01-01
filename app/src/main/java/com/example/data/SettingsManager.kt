@@ -184,12 +184,15 @@ data class AssistantSettings(
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     val elevenLabsModelId: String = "eleven_v3",
-    // Optional Cartesia AI (Voice Recorder voice synthesis/conversion)
+    // Optional Cartesia AI (Voice Recorder voice synthesis/conversion + multi-key & credit tracking)
     val cartesiaApiKey: String = "",
     val cartesiaVoiceId: String = "",
     val cartesiaVoiceName: String = "",
     val cartesiaVerified: Boolean = false,
     val cartesiaSavedVoicesJson: String = "",
+    val cartesiaSavedKeysJson: String = "",
+    val cartesiaActiveKeyId: String = "",
+    val cartesiaCreditLogJson: String = "",
     val selectedGeminiVoiceName: String = "Aoede",
     val geminiModelId: String = "gemini-3.8-flash",
     val geminiKeyVerified: Boolean = false,
@@ -283,6 +286,9 @@ class SettingsManager(private val context: Context) {
         val CARTESIA_VOICE_NAME = stringPreferencesKey("cartesia_voice_name")
         val CARTESIA_VERIFIED = booleanPreferencesKey("cartesia_verified")
         val CARTESIA_SAVED_VOICES = stringPreferencesKey("cartesia_saved_voices_json")
+        val CARTESIA_SAVED_KEYS = stringPreferencesKey("cartesia_saved_keys_json")
+        val CARTESIA_ACTIVE_KEY_ID = stringPreferencesKey("cartesia_active_key_id")
+        val CARTESIA_CREDIT_LOG = stringPreferencesKey("cartesia_credit_log_json")
         val GEMINI_VOICE_NAME = stringPreferencesKey("selected_gemini_voice_name")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
         val GEMINI_KEY_VERIFIED = booleanPreferencesKey("gemini_key_verified")
@@ -399,6 +405,9 @@ class SettingsManager(private val context: Context) {
             cartesiaVoiceName = prefs[Keys.CARTESIA_VOICE_NAME] ?: "",
             cartesiaVerified = prefs[Keys.CARTESIA_VERIFIED] ?: false,
             cartesiaSavedVoicesJson = prefs[Keys.CARTESIA_SAVED_VOICES] ?: "",
+            cartesiaSavedKeysJson = prefs[Keys.CARTESIA_SAVED_KEYS] ?: "",
+            cartesiaActiveKeyId = prefs[Keys.CARTESIA_ACTIVE_KEY_ID] ?: "",
+            cartesiaCreditLogJson = prefs[Keys.CARTESIA_CREDIT_LOG] ?: "",
             selectedGeminiVoiceName = sanitizeFemaleGeminiVoice(prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName),
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             geminiKeyVerified = prefs[Keys.GEMINI_KEY_VERIFIED] ?: false,
@@ -558,6 +567,261 @@ class SettingsManager(private val context: Context) {
                 }
                 it[Keys.CARTESIA_SAVED_VOICES] = serializeCartesiaVoices(existing)
             }
+            if (cleanKey.isNotBlank()) {
+                val keys = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).toMutableList()
+                val existingKeyIdx = keys.indexOfFirst { k -> k.apiKey == cleanKey }
+                if (existingKeyIdx < 0) {
+                    val newId = "ck_${System.currentTimeMillis().toString(36)}"
+                    keys.add(
+                        CartesiaApiKeyPreset(
+                            id = newId,
+                            label = "Key ${keys.size + 1}",
+                            apiKey = cleanKey
+                        )
+                    )
+                    it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(keys)
+                    it[Keys.CARTESIA_ACTIVE_KEY_ID] = newId
+                } else {
+                    it[Keys.CARTESIA_ACTIVE_KEY_ID] = keys[existingKeyIdx].id
+                }
+            }
+        }
+    }
+    suspend fun addOrUpdateCartesiaKey(
+        preset: CartesiaApiKeyPreset,
+        setActive: Boolean = true,
+        creditDelta: Long = 0L,
+        logNote: String? = null
+    ) {
+        val cleanKey = preset.apiKey.trim()
+        if (cleanKey.isBlank()) return
+        context.jarvisDataStore.edit {
+            val list = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).toMutableList()
+            val existingIdx = list.indexOfFirst { k -> k.id == preset.id || k.apiKey == cleanKey }
+            val normalized = preset.copy(
+                id = if (existingIdx >= 0) list[existingIdx].id else preset.id.ifBlank { "ck_${System.currentTimeMillis().toString(36)}" },
+                label = preset.label.trim().ifBlank { "Key ${if (existingIdx >= 0) existingIdx + 1 else list.size + 1}" },
+                apiKey = cleanKey,
+                adminKey = preset.adminKey.trim()
+            )
+            if (existingIdx >= 0) {
+                list[existingIdx] = normalized
+            } else {
+                list.add(normalized)
+            }
+            it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(list)
+            if (setActive || it[Keys.CARTESIA_ACTIVE_KEY_ID].isNullOrBlank()) {
+                it[Keys.CARTESIA_ACTIVE_KEY_ID] = normalized.id
+                it[Keys.CARTESIA_KEY] = normalized.apiKey
+            }
+            if (!logNote.isNullOrBlank()) {
+                val logs = deserializeCartesiaCreditLogs(it[Keys.CARTESIA_CREDIT_LOG].orEmpty()).toMutableList()
+                logs.add(
+                    0,
+                    CartesiaCreditEvent(
+                        timestampMs = System.currentTimeMillis(),
+                        keyLabel = normalized.label,
+                        delta = creditDelta,
+                        balanceAfter = normalized.remainingCredits,
+                        note = logNote
+                    )
+                )
+                it[Keys.CARTESIA_CREDIT_LOG] = serializeCartesiaCreditLogs(logs.take(25))
+            }
+        }
+    }
+    suspend fun selectCartesiaKey(keyId: String) {
+        context.jarvisDataStore.edit {
+            val list = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty())
+            val found = list.firstOrNull { k -> k.id == keyId } ?: return@edit
+            it[Keys.CARTESIA_ACTIVE_KEY_ID] = found.id
+            it[Keys.CARTESIA_KEY] = found.apiKey
+            if (it[Keys.CARTESIA_VOICE_ID].orEmpty().isNotBlank()) {
+                it[Keys.CARTESIA_VERIFIED] = true
+            }
+        }
+    }
+    suspend fun removeCartesiaKey(keyId: String) {
+        context.jarvisDataStore.edit {
+            val remaining = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty())
+                .filterNot { k -> k.id == keyId }
+            it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(remaining)
+            val activeId = it[Keys.CARTESIA_ACTIVE_KEY_ID].orEmpty()
+            if (activeId == keyId) {
+                val next = remaining.firstOrNull()
+                if (next != null) {
+                    it[Keys.CARTESIA_ACTIVE_KEY_ID] = next.id
+                    it[Keys.CARTESIA_KEY] = next.apiKey
+                } else {
+                    it[Keys.CARTESIA_ACTIVE_KEY_ID] = ""
+                    it[Keys.CARTESIA_KEY] = ""
+                    it[Keys.CARTESIA_VERIFIED] = false
+                }
+            }
+        }
+    }
+    suspend fun adjustCartesiaCredits(
+        keyId: String,
+        amount: Long,
+        isAddAmount: Boolean,
+        newAdminKey: String? = null
+    ) {
+        context.jarvisDataStore.edit {
+            val list = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).toMutableList()
+            val idx = list.indexOfFirst { k -> k.id == keyId }
+            if (idx < 0) return@edit
+            val cur = list[idx]
+            val prevRemaining = cur.remainingCredits
+            val updatedRemaining = if (isAddAmount) {
+                if (prevRemaining >= 0L) (prevRemaining + amount).coerceAtLeast(0L) else amount.coerceAtLeast(0L)
+            } else {
+                amount.coerceAtLeast(0L)
+            }
+            val delta = when {
+                isAddAmount -> amount
+                prevRemaining >= 0L -> updatedRemaining - prevRemaining
+                else -> updatedRemaining
+            }
+            val updatedInitial = if (isAddAmount) {
+                if (cur.initialCredits >= 0L) cur.initialCredits + amount else updatedRemaining
+            } else {
+                if (cur.initialCredits < 0L || updatedRemaining > cur.initialCredits) updatedRemaining else cur.initialCredits
+            }
+            val updated = cur.copy(
+                adminKey = newAdminKey?.trim() ?: cur.adminKey,
+                initialCredits = updatedInitial,
+                remainingCredits = updatedRemaining,
+                isLiveSynced = false,
+                lastSyncedAt = System.currentTimeMillis(),
+                lastError = ""
+            )
+            list[idx] = updated
+            it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(list)
+            val logs = deserializeCartesiaCreditLogs(it[Keys.CARTESIA_CREDIT_LOG].orEmpty()).toMutableList()
+            logs.add(
+                0,
+                CartesiaCreditEvent(
+                    timestampMs = System.currentTimeMillis(),
+                    keyLabel = updated.label,
+                    delta = delta,
+                    balanceAfter = updatedRemaining,
+                    note = if (isAddAmount) "Added credits (+$amount)" else "Balance updated"
+                )
+            )
+            it[Keys.CARTESIA_CREDIT_LOG] = serializeCartesiaCreditLogs(logs.take(25))
+        }
+    }
+    suspend fun applyCartesiaLiveBalance(
+        keyId: String,
+        remainingCredits: Long,
+        agentCents: Long = -1L,
+        errorText: String = ""
+    ) {
+        context.jarvisDataStore.edit {
+            val list = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).toMutableList()
+            val idx = list.indexOfFirst { k -> k.id == keyId }
+            if (idx < 0) return@edit
+            val cur = list[idx]
+            if (remainingCredits < 0L) {
+                list[idx] = cur.copy(lastError = errorText.take(120), lastSyncedAt = System.currentTimeMillis())
+                it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(list)
+                return@edit
+            }
+            val prev = cur.remainingCredits
+            val delta = if (prev >= 0L) remainingCredits - prev else 0L
+            val nextUsed = if (delta < 0L) cur.usedCredits + (-delta) else cur.usedCredits
+            val nextInitial = if (cur.initialCredits < 0L || remainingCredits > cur.initialCredits) remainingCredits else cur.initialCredits
+            val updated = cur.copy(
+                initialCredits = nextInitial,
+                remainingCredits = remainingCredits,
+                usedCredits = nextUsed,
+                lastDeducted = if (delta < 0L) -delta else cur.lastDeducted,
+                remainingAgentCents = if (agentCents >= 0L) agentCents else cur.remainingAgentCents,
+                isLiveSynced = true,
+                lastSyncedAt = System.currentTimeMillis(),
+                lastError = ""
+            )
+            list[idx] = updated
+            it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(list)
+            val logs = deserializeCartesiaCreditLogs(it[Keys.CARTESIA_CREDIT_LOG].orEmpty()).toMutableList()
+            val note = when {
+                prev < 0L -> "Live balance synced"
+                delta > 0L -> "Live refill / added (+$delta)"
+                delta < 0L -> "Live sync deducted ($delta)"
+                else -> "Live sync (no change)"
+            }
+            logs.add(
+                0,
+                CartesiaCreditEvent(
+                    timestampMs = System.currentTimeMillis(),
+                    keyLabel = updated.label,
+                    delta = delta,
+                    balanceAfter = remainingCredits,
+                    note = note
+                )
+            )
+            it[Keys.CARTESIA_CREDIT_LOG] = serializeCartesiaCreditLogs(logs.take(25))
+        }
+    }
+    suspend fun recordCartesiaGenerationUsage(
+        apiKey: String,
+        estimatedDeducted: Long,
+        charCount: Int,
+        liveRemaining: Long? = null,
+        agentCents: Long = -1L
+    ) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return
+        context.jarvisDataStore.edit {
+            val list = deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).toMutableList()
+            var idx = list.indexOfFirst { k -> k.apiKey == cleanKey }
+            if (idx < 0) {
+                val created = CartesiaApiKeyPreset(
+                    id = "ck_${System.currentTimeMillis().toString(36)}",
+                    label = "Key ${list.size + 1}",
+                    apiKey = cleanKey
+                )
+                list.add(created)
+                idx = list.lastIndex
+                it[Keys.CARTESIA_ACTIVE_KEY_ID] = created.id
+            }
+            val cur = list[idx]
+            val prev = cur.remainingCredits
+            val deducted: Long
+            val nextRemaining: Long
+            val isLive: Boolean
+            if (liveRemaining != null && liveRemaining >= 0L) {
+                deducted = if (prev >= 0L && prev >= liveRemaining) prev - liveRemaining else estimatedDeducted.coerceAtLeast(0L)
+                nextRemaining = liveRemaining
+                isLive = true
+            } else {
+                deducted = estimatedDeducted.coerceAtLeast(0L)
+                nextRemaining = if (prev >= 0L) (prev - deducted).coerceAtLeast(0L) else -1L
+                isLive = cur.isLiveSynced
+            }
+            val updated = cur.copy(
+                remainingCredits = nextRemaining,
+                usedCredits = cur.usedCredits + deducted,
+                lastDeducted = deducted,
+                remainingAgentCents = if (agentCents >= 0L) agentCents else cur.remainingAgentCents,
+                isLiveSynced = isLive,
+                lastSyncedAt = System.currentTimeMillis(),
+                lastError = ""
+            )
+            list[idx] = updated
+            it[Keys.CARTESIA_SAVED_KEYS] = serializeCartesiaKeys(list)
+            val logs = deserializeCartesiaCreditLogs(it[Keys.CARTESIA_CREDIT_LOG].orEmpty()).toMutableList()
+            logs.add(
+                0,
+                CartesiaCreditEvent(
+                    timestampMs = System.currentTimeMillis(),
+                    keyLabel = updated.label,
+                    delta = -deducted,
+                    balanceAfter = nextRemaining,
+                    note = if (isLive && liveRemaining != null) "Voice gen ($charCount chars, live)" else "Voice gen ($charCount chars)"
+                )
+            )
+            it[Keys.CARTESIA_CREDIT_LOG] = serializeCartesiaCreditLogs(logs.take(25))
         }
     }
     suspend fun selectCartesiaVoice(voiceId: String, voiceName: String) {
@@ -566,7 +830,7 @@ class SettingsManager(private val context: Context) {
         context.jarvisDataStore.edit {
             it[Keys.CARTESIA_VOICE_ID] = cleanId
             it[Keys.CARTESIA_VOICE_NAME] = voiceName.trim().ifBlank { "Cartesia Voice" }
-            if (!it[Keys.CARTESIA_KEY].isNullOrBlank()) {
+            if (!it[Keys.CARTESIA_KEY].isNullOrBlank() || deserializeCartesiaKeys(it[Keys.CARTESIA_SAVED_KEYS].orEmpty()).isNotEmpty()) {
                 it[Keys.CARTESIA_VERIFIED] = true
             }
         }
@@ -598,6 +862,9 @@ class SettingsManager(private val context: Context) {
             it[Keys.CARTESIA_VOICE_NAME] = ""
             it[Keys.CARTESIA_VERIFIED] = false
             it[Keys.CARTESIA_SAVED_VOICES] = ""
+            it[Keys.CARTESIA_SAVED_KEYS] = ""
+            it[Keys.CARTESIA_ACTIVE_KEY_ID] = ""
+            it[Keys.CARTESIA_CREDIT_LOG] = ""
         }
     }
     suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, sanitizeFemaleGeminiVoice(name))
@@ -690,6 +957,122 @@ fun deserializeCartesiaVoices(raw: String): List<CartesiaVoicePreset> {
                     )
                 )
             }
+        }
+        out
+    }.getOrDefault(emptyList())
+}
+
+data class CartesiaApiKeyPreset(
+    val id: String,
+    val label: String = "",
+    val apiKey: String,
+    val adminKey: String = "",
+    val initialCredits: Long = -1L,
+    val remainingCredits: Long = -1L,
+    val usedCredits: Long = 0L,
+    val lastDeducted: Long = 0L,
+    val remainingAgentCents: Long = -1L,
+    val isLiveSynced: Boolean = false,
+    val lastSyncedAt: Long = 0L,
+    val lastError: String = ""
+)
+
+data class CartesiaCreditEvent(
+    val timestampMs: Long,
+    val keyLabel: String,
+    val delta: Long,
+    val balanceAfter: Long,
+    val note: String
+)
+
+fun serializeCartesiaKeys(keys: List<CartesiaApiKeyPreset>): String {
+    val arr = org.json.JSONArray()
+    keys.forEach { k ->
+        if (k.apiKey.isNotBlank()) {
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", k.id.trim())
+                    put("label", k.label.trim())
+                    put("apiKey", k.apiKey.trim())
+                    put("adminKey", k.adminKey.trim())
+                    put("initialCredits", k.initialCredits)
+                    put("remainingCredits", k.remainingCredits)
+                    put("usedCredits", k.usedCredits)
+                    put("lastDeducted", k.lastDeducted)
+                    put("remainingAgentCents", k.remainingAgentCents)
+                    put("isLiveSynced", k.isLiveSynced)
+                    put("lastSyncedAt", k.lastSyncedAt)
+                    put("lastError", k.lastError)
+                }
+            )
+        }
+    }
+    return arr.toString()
+}
+
+fun deserializeCartesiaKeys(raw: String): List<CartesiaApiKeyPreset> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(raw)
+        val out = mutableListOf<CartesiaApiKeyPreset>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val apiKey = obj.optString("apiKey").trim()
+            if (apiKey.isNotBlank()) {
+                out.add(
+                    CartesiaApiKeyPreset(
+                        id = obj.optString("id").trim().ifBlank { "ck_legacy_$i" },
+                        label = obj.optString("label").trim().ifBlank { "Key ${i + 1}" },
+                        apiKey = apiKey,
+                        adminKey = obj.optString("adminKey").trim(),
+                        initialCredits = obj.optLong("initialCredits", -1L),
+                        remainingCredits = obj.optLong("remainingCredits", -1L),
+                        usedCredits = obj.optLong("usedCredits", 0L),
+                        lastDeducted = obj.optLong("lastDeducted", 0L),
+                        remainingAgentCents = obj.optLong("remainingAgentCents", -1L),
+                        isLiveSynced = obj.optBoolean("isLiveSynced", false),
+                        lastSyncedAt = obj.optLong("lastSyncedAt", 0L),
+                        lastError = obj.optString("lastError").trim()
+                    )
+                )
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+}
+
+fun serializeCartesiaCreditLogs(logs: List<CartesiaCreditEvent>): String {
+    val arr = org.json.JSONArray()
+    logs.forEach { e ->
+        arr.put(
+            org.json.JSONObject().apply {
+                put("timestampMs", e.timestampMs)
+                put("keyLabel", e.keyLabel)
+                put("delta", e.delta)
+                put("balanceAfter", e.balanceAfter)
+                put("note", e.note)
+            }
+        )
+    }
+    return arr.toString()
+}
+
+fun deserializeCartesiaCreditLogs(raw: String): List<CartesiaCreditEvent> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(raw)
+        val out = mutableListOf<CartesiaCreditEvent>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(
+                CartesiaCreditEvent(
+                    timestampMs = obj.optLong("timestampMs", 0L),
+                    keyLabel = obj.optString("keyLabel").trim(),
+                    delta = obj.optLong("delta", 0L),
+                    balanceAfter = obj.optLong("balanceAfter", -1L),
+                    note = obj.optString("note").trim()
+                )
+            )
         }
         out
     }.getOrDefault(emptyList())
