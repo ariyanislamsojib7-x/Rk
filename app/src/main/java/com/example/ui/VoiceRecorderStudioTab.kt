@@ -1,11 +1,17 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
@@ -88,10 +95,15 @@ import com.example.voice.RecorderVoiceMode
 import com.example.voice.VoiceDspEngine
 import com.example.voice.WavPcmRecorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,6 +157,8 @@ fun VoiceRecorderStudioTab(
 
     // Playback state
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var pcmFallbackTrack by remember { mutableStateOf<AudioTrack?>(null) }
+    var pcmFallbackJob by remember { mutableStateOf<Job?>(null) }
     var playingPath by remember { mutableStateOf<String?>(null) }
 
     var recordings by remember {
@@ -172,9 +186,69 @@ fun VoiceRecorderStudioTab(
     }
 
     fun stopPlayback() {
+        pcmFallbackJob?.cancel()
+        pcmFallbackJob = null
+        runCatching { pcmFallbackTrack?.stop(); pcmFallbackTrack?.release() }
+        pcmFallbackTrack = null
         runCatching { player?.stop(); player?.release() }
         player = null
         playingPath = null
+    }
+
+    fun playWavViaAudioTrack(file: File) {
+        pcmFallbackJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                val fixed = CartesiaAiClient.repairWavFileIfNeeded(file)
+                val bytes = fixed.readBytes()
+                if (bytes.size <= 44) error("Empty WAV audio")
+                val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                val channels = bb.getShort(22).toInt().coerceIn(1, 2)
+                val sampleRate = bb.getInt(24).coerceIn(8000, 96000)
+                val pcm = bytes.copyOfRange(44, bytes.size)
+                val channelMask = if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+                val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes((minBuf * 2).coerceAtLeast(8192))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
+                pcmFallbackTrack = track
+                withContext(Dispatchers.Main) { playingPath = file.absolutePath }
+                track.play()
+                var pos = 0
+                while (isActive && pos < pcm.size) {
+                    val chunk = (pcm.size - pos).coerceAtMost(4096)
+                    val written = track.write(pcm, pos, chunk)
+                    if (written <= 0) break
+                    pos += written
+                }
+                val bytesPerSec = (sampleRate * channels * 2).coerceAtLeast(1)
+                delay((pcm.size * 1000L / bytesPerSec).coerceAtLeast(0L).coerceAtMost(400L))
+                runCatching { track.stop(); track.release() }
+                if (pcmFallbackTrack === track) pcmFallbackTrack = null
+                withContext(Dispatchers.Main) {
+                    if (playingPath == file.absolutePath) playingPath = null
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    playingPath = null
+                    Toast.makeText(context, "Playback failed: ${err.localizedMessage}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     fun togglePlayback(file: File) {
@@ -183,35 +257,102 @@ fun VoiceRecorderStudioTab(
             return
         }
         stopPlayback()
-        runCatching {
-            player = MediaPlayer().apply {
-                setAudioAttributes(
+        scope.launch {
+            val playable = withContext(Dispatchers.IO) {
+                CartesiaAiClient.repairWavFileIfNeeded(file)
+            }
+            refreshRecordings()
+            val played = runCatching {
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setVolume(1.0f, 1.0f)
-                setDataSource(file.absolutePath)
-                setOnCompletionListener {
+                mp.setVolume(1.0f, 1.0f)
+                FileInputStream(playable).use { fis ->
+                    mp.setDataSource(fis.fd)
+                }
+                mp.setOnCompletionListener {
                     playingPath = null
                 }
-                prepare()
-                start()
+                mp.prepare()
+                mp.start()
+                player = mp
+                playingPath = playable.absolutePath
+            }.isSuccess
+
+            if (!played) {
+                if (playable.extension.equals("wav", true)) {
+                    playWavViaAudioTrack(playable)
+                } else {
+                    Toast.makeText(context, "Playback failed for ${playable.name}", Toast.LENGTH_SHORT).show()
+                }
             }
-            playingPath = file.absolutePath
-        }.onFailure {
-            Toast.makeText(context, "Playback failed: ${it.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun downloadAudioFile(file: File) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val ready = CartesiaAiClient.repairWavFileIfNeeded(file)
+                val mime = when (ready.extension.lowercase(Locale.US)) {
+                    "mp3" -> "audio/mpeg"
+                    "ogg" -> "audio/ogg"
+                    "flac" -> "audio/flac"
+                    "m4a", "mp4" -> "audio/mp4"
+                    else -> "audio/wav"
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, ready.name)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TasfiyaAi")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("Could not create download entry.")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        ready.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: error("Could not write audio file.")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TasfiyaAi")
+                    dir.mkdirs()
+                    ready.copyTo(File(dir, ready.name), overwrite = true)
+                }
+                ready.name
+            }.onSuccess { savedName ->
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "ডাউনলোড হয়েছে: Downloads/TasfiyaAi/$savedName", Toast.LENGTH_LONG).show()
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Download failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
     fun shareAudioFile(file: File) {
         runCatching {
+            val ready = CartesiaAiClient.repairWavFileIfNeeded(file)
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val copy = File(exportDir, file.name)
-            file.copyTo(copy, overwrite = true)
+            val copy = File(exportDir, ready.name)
+            ready.copyTo(copy, overwrite = true)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
-            val mime = if (file.extension.equals("wav", true)) "audio/wav" else "audio/mp4"
+            val mime = when (ready.extension.lowercase(Locale.US)) {
+                "mp3" -> "audio/mpeg"
+                "ogg" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                "wav" -> "audio/wav"
+                else -> "audio/mp4"
+            }
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -837,7 +978,7 @@ fun VoiceRecorderStudioTab(
             }
         }
 
-        // Quick playback comparison after recording
+        // Quick playback & download after recording / Cartesia AI generation
         if (lastConvertedFile != null && lastConvertedFile?.exists() == true) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -851,17 +992,26 @@ fun VoiceRecorderStudioTab(
                     Spacer(Modifier.width(4.dp))
                     Text(if (conv == lastOriginalFile) "Play Original" else "Play Result")
                 }
-                if (lastOriginalFile != null && lastOriginalFile != conv && lastOriginalFile!!.exists()) {
-                    val orig = lastOriginalFile!!
-                    val origPlaying = playingPath == orig.absolutePath
-                    OutlinedButton(
-                        onClick = { togglePlayback(orig) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Icon(if (origPlaying) Icons.Rounded.Stop else Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Original")
-                    }
+                Button(
+                    onClick = { downloadAudioFile(conv) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("voice_result_download_btn")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Download audio", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Download")
+                }
+            }
+            if (lastOriginalFile != null && lastOriginalFile != lastConvertedFile && lastOriginalFile!!.exists()) {
+                Spacer(Modifier.height(6.dp))
+                val orig = lastOriginalFile!!
+                val origPlaying = playingPath == orig.absolutePath
+                OutlinedButton(
+                    onClick = { togglePlayback(orig) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Icon(if (origPlaying) Icons.Rounded.Stop else Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play Original Recording")
                 }
             }
             if (lastTranscript.isNotBlank()) {
@@ -906,6 +1056,13 @@ fun VoiceRecorderStudioTab(
                             if (isPlayingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                             contentDescription = "Play or stop recording",
                             tint = StatusEmerald
+                        )
+                    }
+                    IconButton(onClick = { downloadAudioFile(file) }) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = "Download recording to Downloads",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(onClick = { shareAudioFile(file) }) {

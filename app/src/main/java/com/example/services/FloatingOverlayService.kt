@@ -36,14 +36,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Lightweight, draggable Floating Bubble Overlay drawn via WindowManager.
  * - Background microphone listening is ONLY allowed while this overlay is active.
  * - Tap bubble: toggle live listening ON/OFF.
  * - Long-press bubble: open Tasfiya Ai app.
- * - Tap small × badge: close overlay & stop background listening immediately.
- * - Drag bubble anywhere; snaps smoothly to the left or right screen edge on release.
+ * - Drag bubble anywhere: a bottom-center circular × target slides up; drop inside to close overlay.
+ * - Release anywhere else: snaps smoothly to the left or right screen edge.
  */
 class FloatingOverlayService : Service() {
 
@@ -52,6 +53,12 @@ class FloatingOverlayService : Service() {
     private var bubbleView: FrameLayout? = null
     private var outerGlowRing: View? = null
     private var statusDot: View? = null
+    private var dismissTargetContainer: FrameLayout? = null
+    private var dismissTargetCircle: FrameLayout? = null
+    private var dismissTargetIcon: TextView? = null
+    private var dismissTargetParams: WindowManager.LayoutParams? = null
+    private var dismissVisible = false
+    private var insideDismissZone = false
     private var pulseAnimator: ObjectAnimator? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -117,7 +124,6 @@ class FloatingOverlayService : Service() {
         val wm = windowManager ?: return
         val containerSize = dp(76)
         val bubbleSize = dp(58)
-        val closeSize = dp(24)
 
         val container = FrameLayout(this).apply {
             clipChildren = false
@@ -197,33 +203,6 @@ class FloatingOverlayService : Service() {
         )
         bubbleView = bubble
 
-        // Crisp close badge (top-end) so users can stop overlay + background mic in 1 tap
-        val closeBadge = TextView(this).apply {
-            text = "×"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E11D48"))
-                setStroke(dp(1), Color.parseColor("#88FFFFFF"))
-            }
-            elevation = dp(10).toFloat()
-            contentDescription = "Close Floating Bubble"
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                _closeRequested.tryEmit(Unit)
-            }
-        }
-        container.addView(
-            closeBadge,
-            FrameLayout.LayoutParams(closeSize, closeSize).apply {
-                gravity = Gravity.TOP or Gravity.END
-                topMargin = dp(2)
-                marginEnd = dp(2)
-            }
-        )
-
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -284,13 +263,22 @@ class FloatingOverlayService : Service() {
                     if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         dragging = true
                         mainHandler.removeCallbacks(longPressRunnable)
+                        showDismissTarget(wm, windowType)
                     }
                     if (dragging) {
                         val maxX = (resources.displayMetrics.widthPixels - containerSize).coerceAtLeast(0)
-                        val maxY = (resources.displayMetrics.heightPixels - containerSize - dp(24)).coerceAtLeast(0)
+                        val maxY = (resources.displayMetrics.heightPixels - containerSize - dp(12)).coerceAtLeast(0)
                         lp.x = (startX + dx).coerceIn(0, maxX)
                         lp.y = (startY + dy).coerceIn(dp(24), maxY)
                         runCatching { wm.updateViewLayout(container, lp) }
+                        val hovering = isInsideDismissZone(lp, containerSize)
+                        if (hovering != insideDismissZone) {
+                            insideDismissZone = hovering
+                            updateDismissTargetHighlight(hovering)
+                            if (hovering) {
+                                bubble.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            }
+                        }
                     }
                     true
                 }
@@ -298,7 +286,17 @@ class FloatingOverlayService : Service() {
                     mainHandler.removeCallbacks(longPressRunnable)
                     v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
                     if (dragging) {
-                        snapToNearestEdge(wm, container, lp, containerSize)
+                        val shouldDismiss = event.actionMasked == MotionEvent.ACTION_UP && insideDismissZone
+                        insideDismissZone = false
+                        hideDismissTarget()
+                        if (shouldDismiss) {
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            _closeRequested.tryEmit(Unit)
+                            removeOverlay()
+                            stopSelf()
+                        } else {
+                            snapToNearestEdge(wm, container, lp, containerSize)
+                        }
                     } else if (!longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
                         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         _toggleListenRequested.tryEmit(Unit)
@@ -319,7 +317,135 @@ class FloatingOverlayService : Service() {
 
         if (!added) {
             rootContainer = null
+        } else {
+            createDismissTargetOverlay(wm, windowType)
         }
+    }
+
+    private fun createDismissTargetOverlay(wm: WindowManager, windowType: Int) {
+        val targetWrapSize = dp(96)
+        val circleSize = dp(64)
+
+        val wrap = FrameLayout(this).apply {
+            alpha = 0f
+            translationY = dp(48).toFloat()
+            visibility = View.GONE
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val circle = FrameLayout(this).apply {
+            background = buildDismissCircleBackground(active = false)
+            elevation = dp(10).toFloat()
+            contentDescription = "Drop here to close floating bubble"
+        }
+
+        val xIcon = TextView(this).apply {
+            text = "×"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        circle.addView(
+            xIcon,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        wrap.addView(
+            circle,
+            FrameLayout.LayoutParams(circleSize, circleSize).apply {
+                gravity = Gravity.CENTER
+            }
+        )
+
+        val lp = WindowManager.LayoutParams(
+            targetWrapSize,
+            targetWrapSize,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(40)
+        }
+
+        runCatching {
+            wm.addView(wrap, lp)
+            dismissTargetContainer = wrap
+            dismissTargetCircle = circle
+            dismissTargetIcon = xIcon
+            dismissTargetParams = lp
+        }.onFailure { err ->
+            Log.w(TAG, "Failed adding dismiss target overlay: ${err.message}")
+        }
+    }
+
+    private fun buildDismissCircleBackground(active: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (active) {
+                setColor(Color.parseColor("#DDE11D48"))
+                setStroke(dp(2), Color.parseColor("#FFFFFFFF"))
+            } else {
+                setColor(Color.parseColor("#CC1F2937"))
+                setStroke(dp(2), Color.parseColor("#99EF4444"))
+            }
+        }
+
+    private fun showDismissTarget(wm: WindowManager, windowType: Int) {
+        if (dismissTargetContainer == null) {
+            createDismissTargetOverlay(wm, windowType)
+        }
+        val wrap = dismissTargetContainer ?: return
+        if (dismissVisible) return
+        dismissVisible = true
+        wrap.visibility = View.VISIBLE
+        wrap.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(180L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun hideDismissTarget() {
+        val wrap = dismissTargetContainer ?: return
+        dismissVisible = false
+        updateDismissTargetHighlight(false)
+        wrap.animate()
+            .alpha(0f)
+            .translationY(dp(48).toFloat())
+            .setDuration(150L)
+            .withEndAction {
+                if (!dismissVisible) {
+                    wrap.visibility = View.GONE
+                }
+            }
+            .start()
+    }
+
+    private fun updateDismissTargetHighlight(active: Boolean) {
+        dismissTargetCircle?.background = buildDismissCircleBackground(active)
+        val scale = if (active) 1.22f else 1.0f
+        dismissTargetCircle?.animate()
+            ?.scaleX(scale)
+            ?.scaleY(scale)
+            ?.setDuration(110L)
+            ?.start()
+    }
+
+    private fun isInsideDismissZone(bubbleLp: WindowManager.LayoutParams, containerSize: Int): Boolean {
+        val dm = resources.displayMetrics
+        val bubbleCenterX = bubbleLp.x + containerSize / 2f
+        val bubbleCenterY = bubbleLp.y + containerSize / 2f
+        val targetBottomMargin = (dismissTargetParams?.y ?: dp(40)) + dp(48)
+        val targetCenterX = dm.widthPixels / 2f
+        val targetCenterY = dm.heightPixels - targetBottomMargin.toFloat()
+        return hypot(bubbleCenterX - targetCenterX, bubbleCenterY - targetCenterY) <= dp(94).toFloat()
     }
 
     private fun snapToNearestEdge(
@@ -410,12 +536,22 @@ class FloatingOverlayService : Service() {
         pulseAnimator?.cancel()
         pulseAnimator = null
         val view = rootContainer
+        val dismissView = dismissTargetContainer
         rootContainer = null
         bubbleView = null
         outerGlowRing = null
         statusDot = null
+        dismissTargetContainer = null
+        dismissTargetCircle = null
+        dismissTargetIcon = null
+        dismissTargetParams = null
+        dismissVisible = false
+        insideDismissZone = false
         if (view != null) {
             runCatching { windowManager?.removeViewImmediate(view) }
+        }
+        if (dismissView != null) {
+            runCatching { windowManager?.removeViewImmediate(dismissView) }
         }
     }
 
