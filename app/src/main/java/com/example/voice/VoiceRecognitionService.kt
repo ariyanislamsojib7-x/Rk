@@ -105,7 +105,7 @@ class VoiceRecognitionService(private val context: Context) {
                         }
                     }
                     endOfSpeechWatchdog = watchdog
-                    mainHandler.postDelayed(watchdog, 1100L)
+                    mainHandler.postDelayed(watchdog, 450L)
                 }
 
                 override fun onError(error: Int) {
@@ -171,11 +171,10 @@ class VoiceRecognitionService(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                // Generous continuous-speech pause thresholds so full sentences never get cut off mid-breath,
-                // paired with fast 1100ms endOfSpeech watchdog for immediate reply once speaking stops.
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1900L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
+                // Ultra-fast continuous-speech pause thresholds for instant reply once speaking stops.
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
             }
             runCatching {
                 recognizer.startListening(intent)

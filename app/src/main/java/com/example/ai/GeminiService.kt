@@ -522,7 +522,7 @@ class GeminiService {
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
                 // Bengali Unicode takes 2-4 tokens per character; 1024 prevents truncated JSON replies!
-                put("maxOutputTokens", if (thinkHarder) 4096 else 1024)
+                put("maxOutputTokens", if (thinkHarder) 4096 else 512)
                 if (!thinkHarder) {
                     put("temperature", 0.3)
                     if (targetModel.contains("flash", ignoreCase = true) && targetModel !in modelsWithoutThinkingConfig) {
@@ -542,9 +542,9 @@ class GeminiService {
                 fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
                 body = requestBody,
                 timeoutMs = when {
-                    attachedImage != null -> 22_000
+                    attachedImage != null -> 18_000
                     thinkHarder -> 28_000
-                    else -> 12_000
+                    else -> 8_500
                 },
                 maxAttempts = if (thinkHarder || attachedImage != null) 5 else 3,
                 onModelUsed = onModelUsed
@@ -620,8 +620,8 @@ class GeminiService {
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", 1200)
-                put("temperature", 0.3)
+                put("maxOutputTokens", 700)
+                put("temperature", 0.25)
                 if (targetModel.contains("flash", ignoreCase = true) && targetModel !in modelsWithoutThinkingConfig) {
                     put("thinkingConfig", JSONObject().apply {
                         put("thinkingBudget", 0)
@@ -635,7 +635,7 @@ class GeminiService {
             primaryModel = targetModel,
             fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
             body = requestBody,
-            timeoutMs = 15_000,
+            timeoutMs = 10_000,
             maxAttempts = 3,
             onModelUsed = onModelUsed
         )

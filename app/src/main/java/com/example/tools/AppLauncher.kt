@@ -7,6 +7,12 @@ import android.os.Build
 
 class AppLauncher(private val context: Context) {
 
+    @Volatile
+    private var cachedApps: List<InstalledAppInfo> = emptyList()
+
+    @Volatile
+    private var cachedAppsAtMs: Long = 0L
+
     private val aliasMap = mapOf(
         "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
         "ফেসবুক" to listOf("com.facebook.katana", "com.facebook.lite"),
@@ -53,11 +59,31 @@ class AppLauncher(private val context: Context) {
         "টারমাক্স" to listOf("com.termux"),
         "phone" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
         "ফোন" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
+        "ডায়ালার" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
+        "ডায়ালার" to listOf("com.google.android.dialer", "com.samsung.android.dialer"),
         "messages" to listOf("com.google.android.apps.messaging", "com.samsung.android.messaging"),
-        "মেসেজ" to listOf("com.google.android.apps.messaging", "com.samsung.android.messaging")
+        "মেসেজ" to listOf("com.google.android.apps.messaging", "com.samsung.android.messaging"),
+        "contacts" to listOf("com.google.android.contacts", "com.samsung.android.app.contacts"),
+        "কন্টাক্ট" to listOf("com.google.android.contacts", "com.samsung.android.app.contacts"),
+        "কন্টাক্টস" to listOf("com.google.android.contacts", "com.samsung.android.app.contacts"),
+        "photos" to listOf("com.google.android.apps.photos", "com.sec.android.gallery3d"),
+        "ফটো" to listOf("com.google.android.apps.photos", "com.sec.android.gallery3d"),
+        "ফটোস" to listOf("com.google.android.apps.photos", "com.sec.android.gallery3d"),
+        "google" to listOf("com.google.android.googlequicksearchbox"),
+        "গুগল" to listOf("com.google.android.googlequicksearchbox"),
+        "ম্যাপস" to listOf("com.google.android.apps.maps"),
+        "ব্রাউজার" to listOf("com.android.chrome", "org.mozilla.firefox", "com.sec.android.app.sbrowser"),
+        "স্পটিফাই" to listOf("com.spotify.music"),
+        "ঘড়ি" to listOf("com.google.android.deskclock", "com.sec.android.app.clockpackage"),
+        "নোটস" to listOf("com.google.android.keep", "com.samsung.android.app.notes"),
+        "notes" to listOf("com.google.android.keep", "com.samsung.android.app.notes")
     )
 
-    fun getLaunchableApps(): List<InstalledAppInfo> {
+    fun getLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppInfo> {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedApps.isNotEmpty() && (now - cachedAppsAtMs) < 60_000L) {
+            return cachedApps
+        }
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -66,13 +92,16 @@ class AppLauncher(private val context: Context) {
             @Suppress("DEPRECATION")
             pm.queryIntentActivities(intent, 0)
         }
-        return resolved.mapNotNull { info ->
+        val fresh = resolved.mapNotNull { info ->
             val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
             val label = info.loadLabel(pm).toString().ifBlank { pkg }
             InstalledAppInfo(label = label, packageName = pkg)
         }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
+        cachedApps = fresh
+        cachedAppsAtMs = now
+        return fresh
     }
 
     fun searchApps(query: String): List<InstalledAppInfo> {

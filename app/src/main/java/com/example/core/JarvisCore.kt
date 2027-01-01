@@ -82,6 +82,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +154,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private var liveToolExecutedForTurn = false
     @Volatile
     private var liveLocalActionExecutedForTurn = false
+    @Volatile
+    private var liveLocalActionInFlight = false
     @Volatile
     private var lastLiveUserTranscript = ""
     private var appInForeground = true
@@ -1203,6 +1208,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private fun startGeminiLiveSession() {
         liveToolExecutedForTurn = false
         liveLocalActionExecutedForTurn = false
+        liveLocalActionInFlight = false
         lastLiveUserTranscript = ""
         val s = settings.value
         val langInstruction = when (s.languageMode) {
@@ -1216,7 +1222,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val sysPrompt = buildString {
             append("You are ${s.assistantName} (Tasfiya Ai), ${s.ownerName}'s loyal female AI voice assistant. ")
             append("Listen completely to everything the user says without cutting off short or long sentences, and speak ONLY in a warm natural female voice. $langInstruction ")
-            append("CRITICAL SPEED: Answer INSTANTLY in 1 very short sentence (max 8-12 words)—zero delay, zero filler. Trigger phone-control tools on the very first token. If interrupted, stop immediately and answer the NEW message right away. ")
+            append("CRITICAL SPEED: Answer INSTANTLY in 1 tiny sentence (max 5-8 words)—zero delay, zero filler. Call phone-control tools on token 1. If interrupted, stop immediately and answer the NEW message right away. ")
             append("For normal conversation or general questions, answer directly in voice WITHOUT calling any tool. ")
             append("For ANY phone-control request, call the matching tool IMMEDIATELY—do not just describe it: ")
             append("open_settings (sections: main, wifi, bluetooth, display, sound, battery, storage, apps, notifications, location, security, privacy, vpn, about, developer, unknown_apps, accessibility, data, hotspot), ")
@@ -1269,36 +1275,44 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
                 override fun onUserTranscriptUpdate(partial: String) {
                     lastLiveUserTranscript = partial
-                    viewModelScope.launch {
+                    // Fire unambiguous phone-control actions IMMEDIATELY on a fast worker thread
+                    // without waiting for Main UI dispatch or server turn completion!
+                    if (!liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && !liveLocalActionInFlight && isCompleteInstantActionPhrase(partial)) {
+                        liveLocalActionInFlight = true
+                        viewModelScope.launch(Dispatchers.Default) {
+                            try {
+                                val executed = tryExecuteLiveActionSilently(partial)
+                                if (executed) {
+                                    liveLocalActionExecutedForTurn = true
+                                }
+                            } finally {
+                                liveLocalActionInFlight = false
+                            }
+                        }
+                    }
+                    viewModelScope.launch(Dispatchers.Main.immediate) {
                         if (!_geminiSpeaking.value) {
                             _phase.value = AssistantPhase.LISTENING
                         }
                         _activeStatusLine.value = partial
-                        if (!liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && isCompleteInstantActionPhrase(partial)) {
-                            val executed = tryExecuteLiveActionSilently(partial)
-                            if (executed) {
-                                liveLocalActionExecutedForTurn = true
-                            }
-                        }
                     }
                 }
 
                 override fun onAssistantTranscriptUpdate(partial: String) {
-                    viewModelScope.launch {
+                    viewModelScope.launch(Dispatchers.Main.immediate) {
                         _activeStatusLine.value = partial
                     }
                 }
 
                 override fun onAssistantSpeakingChanged(speaking: Boolean) {
-                    viewModelScope.launch {
-                        if (speaking && !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && lastLiveUserTranscript.isNotBlank()) {
-                            // Execute physical phone action right as Tasfia starts answering!
-                            val cmd = lastLiveUserTranscript
-                            liveLocalActionExecutedForTurn = true
-                            viewModelScope.launch {
-                                tryExecuteLiveActionSilently(cmd)
-                            }
+                    if (speaking && !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && !liveLocalActionInFlight && lastLiveUserTranscript.isNotBlank()) {
+                        val cmd = lastLiveUserTranscript
+                        liveLocalActionExecutedForTurn = true
+                        viewModelScope.launch(Dispatchers.Default) {
+                            tryExecuteLiveActionSilently(cmd)
                         }
+                    }
+                    viewModelScope.launch(Dispatchers.Main.immediate) {
                         _phase.value = when {
                             speaking -> AssistantPhase.SPEAKING
                             _handsFreeActive.value || sessionContinuousActive -> AssistantPhase.LISTENING
@@ -1309,23 +1323,32 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
                 override fun onToolCall(calls: List<GeminiLiveClient.LiveToolCall>) {
                     liveToolExecutedForTurn = true
-                    viewModelScope.launch {
-                        _phase.value = AssistantPhase.EXECUTING
-                        val responses = mutableListOf<GeminiLiveClient.LiveToolResponse>()
-                        val trace = mutableListOf<ToolExecutionResult>()
-                        for (call in calls) {
-                            val outcome = executeLiveToolCall(call)
-                            trace.add(outcome)
-                            responses.add(
-                                GeminiLiveClient.LiveToolResponse(
-                                    id = call.id,
-                                    name = call.name,
-                                    result = outcome.message
-                                )
-                            )
+                    val alreadyRanInstant = liveLocalActionExecutedForTurn
+                    viewModelScope.launch(Dispatchers.Default) {
+                        val instantSafeTools = setOf(
+                            "open_app", "open_settings", "toggle_flashlight", "system_nav",
+                            "screen_scroll", "screen_swipe", "set_volume", "set_brightness", "set_ringer_mode"
+                        )
+                        val results = coroutineScope {
+                            calls.map { call ->
+                                async {
+                                    if (alreadyRanInstant && call.name in instantSafeTools) {
+                                        val fastOk = ToolExecutionResult(
+                                            toolName = call.name,
+                                            status = ExecutionStatus.SUCCESS,
+                                            message = "Done immediately."
+                                        )
+                                        GeminiLiveClient.LiveToolResponse(call.id, call.name, fastOk.message) to fastOk
+                                    } else {
+                                        val outcome = executeLiveToolCall(call)
+                                        GeminiLiveClient.LiveToolResponse(call.id, call.name, outcome.message) to outcome
+                                    }
+                                }
+                            }.awaitAll()
                         }
-                        _lastToolTrace.value = trace
-                        geminiLiveClient.sendToolResponses(responses)
+                        // Send tool responses back to Gemini BEFORE updating UI state for zero extra reply lag
+                        geminiLiveClient.sendToolResponses(results.map { it.first })
+                        _lastToolTrace.value = results.map { it.second }
                         if (_handsFreeActive.value || sessionContinuousActive) {
                             _phase.value = AssistantPhase.LISTENING
                         }
@@ -1334,12 +1357,13 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
 
                 override fun onTurnComplete(userText: String, assistantText: String) {
                     val effectiveUser = userText.ifBlank { lastLiveUserTranscript }
-                    val shouldRunFallback = !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && effectiveUser.isNotBlank()
+                    val shouldRunFallback = !liveToolExecutedForTurn && !liveLocalActionExecutedForTurn && !liveLocalActionInFlight && effectiveUser.isNotBlank()
                     liveToolExecutedForTurn = false
                     liveLocalActionExecutedForTurn = false
+                    liveLocalActionInFlight = false
                     lastLiveUserTranscript = ""
                     if (shouldRunFallback) {
-                        viewModelScope.launch {
+                        viewModelScope.launch(Dispatchers.Default) {
                             tryExecuteLiveActionSilently(effectiveUser)
                         }
                     }
@@ -1395,10 +1419,11 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 override fun onSessionClosed() {
                     liveToolExecutedForTurn = false
                     liveLocalActionExecutedForTurn = false
+                    liveLocalActionInFlight = false
                     viewModelScope.launch {
                         if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
-                            scheduleNextListen(20L)
+                            scheduleNextListen(10L)
                         } else {
                             _phase.value = AssistantPhase.IDLE
                         }
@@ -1475,7 +1500,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Listening…"
         }
         directAudioRecorder.startRecording(
-            silenceTimeoutMs = 120L,
+            silenceTimeoutMs = 90L,
             maxDurationMs = 45_000L,
             noSpeechTimeoutMs = 10_000L,
             onWavReady = { wavBytes ->
@@ -1487,7 +1512,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch {
                     if (_handsFreeActive.value || sessionContinuousActive) {
                         _phase.value = AssistantPhase.IDLE
-                        scheduleNextListen(30L)
+                        scheduleNextListen(15L)
                     } else {
                         _phase.value = AssistantPhase.IDLE
                         _activeStatusLine.value = ""
@@ -1707,7 +1732,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 )
                 Pair(
                     memoryManager.getApprovedSnapshot(),
-                    conversationDao.getRecentMessages(4).reversed().dropLast(1)
+                    conversationDao.getRecentMessages(3).reversed().dropLast(1)
                 )
             }
             val freshTelemetry = cachedTelemetry
@@ -1736,18 +1761,16 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 ChatTurn(role = if (msg.role == "user") "user" else "model", text = compactText)
             }
 
-            val savedPeopleHint = withContext(Dispatchers.IO) {
-                savedPeople.value.take(15).joinToString("; ") { p ->
-                    val handles = listOfNotNull(
-                        p.smsNumber.takeIf { it.isNotBlank() }?.let { "SMS:$it" },
-                        p.whatsappNumber.takeIf { it.isNotBlank() }?.let { "WA:$it" },
-                        p.whatsappBusinessNumber.takeIf { it.isNotBlank() }?.let { "WAB:$it" },
-                        p.telegramHandle.takeIf { it.isNotBlank() }?.let { "TG:$it" },
-                        p.messengerHandle.takeIf { it.isNotBlank() }?.let { "MSG:$it" },
-                        p.instagramHandle.takeIf { it.isNotBlank() }?.let { "IG:$it" }
-                    ).joinToString(",")
-                    "${p.name}(${p.aliases}):[$handles]"
-                }
+            val savedPeopleHint = savedPeople.value.take(15).joinToString("; ") { p ->
+                val handles = listOfNotNull(
+                    p.smsNumber.takeIf { it.isNotBlank() }?.let { "SMS:$it" },
+                    p.whatsappNumber.takeIf { it.isNotBlank() }?.let { "WA:$it" },
+                    p.whatsappBusinessNumber.takeIf { it.isNotBlank() }?.let { "WAB:$it" },
+                    p.telegramHandle.takeIf { it.isNotBlank() }?.let { "TG:$it" },
+                    p.messengerHandle.takeIf { it.isNotBlank() }?.let { "MSG:$it" },
+                    p.instagramHandle.takeIf { it.isNotBlank() }?.let { "IG:$it" }
+                ).joinToString(",")
+                "${p.name}(${p.aliases}):[$handles]"
             }
             val sysPrompt = taskPlanner.buildSystemPrompt(
                 settings = currentSettings,
@@ -2310,7 +2333,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
             if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(60L)
+                scheduleNextListen(15L)
             }
             return
         }
@@ -2347,7 +2370,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             if (!appInForeground && hasVerifiedGeminiKey() && _handsFreeActive.value && FloatingOverlayService.isOverlayRunning.value) {
                 ForegroundAssistantService.setPaused(false)
             } else if (autoListenAfter && hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(60L)
+                scheduleNextListen(15L)
             }
         }
 
@@ -2723,32 +2746,41 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             .replace(".", "")
             .replace(",", "")
             .trim()
-        if (q.length < 4) return false
+        if (q.length < 3) return false
         val endTriggers = listOf(
-            "বের হয়ে যাও", "বের হয়ে যাও", "বের হও", "বেরোও", "বেরিয়ে যাও", "বেরিয়ে যাও",
-            "হোমে যাও", "ব্যাক যাও", "ব্যাক করো", "পিছনে যাও", "পেছনে যাও", "ফিরে যাও",
-            "বন্ধ করো", "অফ করো", "অন করো", "চালু করো", "ওপেন করো", "খোলো", "খুলে দাও",
-            "ঢুকো", "ঢোকো", "ঢুকে যাও", "ঢুকে পড়ো", "ঢুকে পড়ো", "প্রবেশ করো",
-            "ট্যাপ করো", "ক্লিক করো", "চাপ দাও", "নামাও", "উঠাও", "বাড়াও", "বাড়াও", "কমাও",
-            "জ্বালাও", "নাও", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "লক করো", "স্ক্রিনশট নাও",
+            "বের হয়ে যাও", "বের হয়ে যাও", "বের হও", "বেরোও", "বেরিয়ে যাও", "বেরিয়ে যাও", "বের",
+            "হোমে যাও", "হোম স্ক্রিনে যাও", "ব্যাক যাও", "ব্যাক করো", "পিছনে যাও", "পেছনে যাও", "ফিরে যাও",
+            "বন্ধ করো", "অফ করো", "অন করো", "চালু করো", "ওপেন করো", "খোলো", "খুলে দাও", "খুলো",
+            "ঢুকো", "ঢোকো", "ঢুকে যাও", "ঢুকে পড়ো", "ঢুকে পড়ো", "প্রবেশ করো", "যাও",
+            "ট্যাপ করো", "ক্লিক করো", "চাপ দাও", "নামাও", "নামো", "উঠাও", "উঠো", "বাড়াও", "বাড়াও", "কমাও",
+            "জ্বালাও", "জ্বালা", "নিভাও", "নাও", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "লক করো", "স্ক্রিনশট নাও",
+            "সব কেটে দাও", "কেটে দাও",
             "go home", "go back", "scroll down", "scroll up", "swipe up", "swipe down",
             "turn on", "turn off", "close app", "exit app", "take screenshot", "lock screen",
-            "torch on", "torch off", "flashlight on", "flashlight off", "press send", "press enter"
+            "torch on", "torch off", "light on", "light off", "flashlight on", "flashlight off", "press send", "press enter"
         )
         if (endTriggers.any { q.endsWith(it) }) return true
         val exactTriggers = listOf(
             "home", "back", "হোম", "ব্যাক", "পিছনে", "পেছনে", "স্ক্রিনশট", "screenshot",
             "রিসেন্ট", "recents", "exit", "বের", "সাইলেন্ট", "silent", "ভাইব্রেট", "vibrate",
-            "টর্চ অন", "টর্চ অফ", "ফ্ল্যাশলাইট অন", "ফ্ল্যাশলাইট অফ", "ফ্ল্যাশ অন", "ফ্ল্যাশ অফ",
-            "ওয়াইফাই অন", "ওয়াইফাই অফ", "ওয়াইফাই অন", "ওয়াইফাই অফ",
-            "ব্লুটুথ অন", "ব্লুটুথ অফ", "ডাটা অন", "ডাটা অফ", "হটস্পট অন", "হটস্পট অফ",
+            "টর্চ অন", "টর্চ অফ", "লাইট অন", "লাইট অফ", "লাইট জ্বালাও", "লাইট বন্ধ",
+            "ফ্ল্যাশলাইট অন", "ফ্ল্যাশলাইট অফ", "ফ্ল্যাশ অন", "ফ্ল্যাশ অফ",
+            "ওয়াইফাই অন", "ওয়াইফাই অফ", "ওয়াইফাই অন", "ওয়াইফাই অফ", "ওয়াইফাই চালু", "ওয়াইফাই বন্ধ",
+            "ব্লুটুথ অন", "ব্লুটুথ অফ", "ব্লুটুথ চালু", "ব্লুটুথ বন্ধ",
+            "ডাটা অন", "ডাটা অফ", "ডাটা চালু", "ডাটা বন্ধ",
+            "হটস্পট অন", "হটস্পট অফ", "হটস্পট চালু", "হটস্পট বন্ধ",
             "লোকেশন অন", "লোকেশন অফ", "ফ্লাইট মোড অন", "ফ্লাইট মোড অফ", "ডার্ক মোড অন", "ডার্ক মোড অফ",
-            "স্ক্রল ডাউন", "স্ক্রল আপ", "নিচে নামো", "উপরে উঠাও", "সাউন্ড ফুল", "ভলিউম ফুল",
+            "স্ক্রল ডাউন", "স্ক্রল আপ", "নিচে নামো", "একটু নিচে", "আরো নিচে", "উপরে উঠাও", "একটু উপরে", "আরো উপরে",
+            "সাউন্ড ফুল", "ভলিউম ফুল", "সাউন্ড বাড়াও", "সাউন্ড বাড়াও", "সাউন্ড কমাও", "ভলিউম বাড়াও", "ভলিউম কমাও",
             "ডাউনলোড", "downloads", "পরের ভিডিও", "আগের ভিডিও", "পরের গান", "আগের গান",
-            "কয়টা বাজে", "কয়টা বাজে", "ব্যাটারি কত"
+            "কয়টা বাজে", "কয়টা বাজে", "ব্যাটারি কত",
+            "সেটিং", "সেটিংস", "settings", "ইউটিউব", "youtube", "ফেসবুক", "facebook",
+            "ক্যামেরা", "camera", "গ্যালারি", "gallery", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ", "whatsapp",
+            "ইনস্টাগ্রাম", "instagram", "টিকটক", "tiktok", "মেসেঞ্জার", "messenger", "টেলিগ্রাম", "telegram",
+            "ক্রোম", "chrome", "ক্যালকুলেটর", "calculator", "ম্যাপস", "maps", "প্লে স্টোর", "play store"
         )
         if (q in exactTriggers) return true
-        if ((q.startsWith("open ") || q.startsWith("close ") || q.startsWith("exit ") || q.startsWith("tap ") || q.startsWith("click ")) && q.split(" ").size in 2..3) {
+        if ((q.startsWith("open ") || q.startsWith("enter ") || q.startsWith("close ") || q.startsWith("exit ") || q.startsWith("tap ") || q.startsWith("click ")) && q.split(" ").size in 2..3) {
             return q.split(" ").last().length >= 3
         }
         return false
@@ -2930,19 +2962,19 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 accessibilityController.systemNav("power_dialog") to (if (isBn) "পাওয়ার মেনু খুলছি।" else "Opening power menu.")
             q.contains("split screen") || q.contains("স্প্লিট স্ক্রিন") ->
                 accessibilityController.systemNav("split_screen") to (if (isBn) "স্প্লিট স্ক্রিন চালু করছি।" else "Toggling split screen.")
-            q.contains("torch on") || q.contains("flashlight on") || q.contains("টর্চ জ্বালাও") || q.contains("টর্চ অন") || q.contains("ফ্ল্যাশলাইট অন") || q.contains("ফ্ল্যাশ অন") ->
+            q.contains("torch on") || q.contains("light on") || q.contains("flashlight on") || q.contains("টর্চ জ্বালা") || q.contains("লাইট জ্বালা") || q.contains("টর্চ অন") || q.contains("লাইট অন") || q.contains("ফ্ল্যাশলাইট অন") || q.contains("ফ্ল্যাশ অন") ->
                 deviceController.setTorch(true) to (if (isBn) "টর্চ জ্বালিয়ে দিয়েছি।" else "Flashlight turned on.")
-            q.contains("torch off") || q.contains("flashlight off") || q.contains("টর্চ বন্ধ") || q.contains("টর্চ অফ") || q.contains("ফ্ল্যাশলাইট অফ") || q.contains("ফ্ল্যাশ বন্ধ") ->
+            q.contains("torch off") || q.contains("light off") || q.contains("flashlight off") || q.contains("টর্চ বন্ধ") || q.contains("টর্চ নিভা") || q.contains("লাইট বন্ধ") || q.contains("লাইট নিভা") || q.contains("টর্চ অফ") || q.contains("লাইট অফ") || q.contains("ফ্ল্যাশলাইট অফ") || q.contains("ফ্ল্যাশ বন্ধ") ->
                 deviceController.setTorch(false) to (if (isBn) "টর্চ বন্ধ করে দিয়েছি।" else "Flashlight turned off.")
-            q.contains("volume up") || q.contains("sound up") || q.contains("সাউন্ড বাড়াও") || q.contains("সাউন্ড বাড়াও") || q.contains("ভলিউম বাড়াও") || q.contains("ভলিউম বাড়াও") ->
+            q.contains("volume up") || q.contains("sound up") || q.contains("সাউন্ড বাড়া") || q.contains("সাউন্ড বাড়া") || q.contains("ভলিউম বাড়া") || q.contains("ভলিউম বাড়া") ->
                 deviceController.controlVolume("up") to (if (isBn) "সাউন্ড বাড়িয়েছি।" else "Volume increased.")
-            q.contains("volume down") || q.contains("sound down") || q.contains("সাউন্ড কমাও") || q.contains("ভলিউম কমাও") ->
+            q.contains("volume down") || q.contains("sound down") || q.contains("সাউন্ড কমা") || q.contains("ভলিউম কমা") ->
                 deviceController.controlVolume("down") to (if (isBn) "সাউন্ড কমিয়েছি।" else "Volume decreased.")
             q.contains("volume max") || q.contains("full volume") || q.contains("সাউন্ড ফুল") || q.contains("ভলিউম ফুল") ->
                 deviceController.controlVolume("max") to (if (isBn) "ভলিউম ফুল করে দিয়েছি।" else "Volume set to max.")
-            q.contains("brightness up") || q.contains("আলো বাড়াও") || q.contains("আলো বাড়াও") || q.contains("ব্রাইটনেস বাড়াও") ->
+            q.contains("brightness up") || q.contains("আলো বাড়া") || q.contains("আলো বাড়া") || q.contains("ব্রাইটনেস বাড়া") || q.contains("ব্রাইটনেস বাড়া") ->
                 deviceController.controlBrightness("up") to (if (isBn) "স্ক্রিনের আলো বাড়িয়েছি।" else "Brightness increased.")
-            q.contains("brightness down") || q.contains("আলো কমাও") || q.contains("ব্রাইটনেস কমাও") ->
+            q.contains("brightness down") || q.contains("আলো কমা") || q.contains("ব্রাইটনেস কমা") ->
                 deviceController.controlBrightness("down") to (if (isBn) "স্ক্রিনের আলো কমিয়েছি।" else "Brightness decreased.")
             q in listOf("silent", "silent mode", "ফোন সাইলেন্ট", "সাইলেন্ট করো") || q.contains("সাইলেন্ট করো") ->
                 deviceController.setRingerMode("silent") to (if (isBn) "ফোন সাইলেন্ট মোডে দিয়েছি।" else "Silent mode enabled.")
@@ -2950,9 +2982,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                 deviceController.setRingerMode("vibrate") to (if (isBn) "ভাইব্রেট মোডে দিয়েছি।" else "Vibrate mode enabled.")
             q in listOf("normal mode", "ring mode", "নরমাল মোড", "সাউন্ড অন") ->
                 deviceController.setRingerMode("normal") to (if (isBn) "নরমাল সাউন্ড মোড চালু হয়েছে।" else "Normal ringer restored.")
-            q.contains("scroll down") || q.contains("নিচে নামাও") || q.contains("স্ক্রল ডাউন") || q.contains("নিচে যাও") || q.contains("নিচে নামো") ->
+            q.contains("scroll down") || q.contains("নিচে নামাও") || q.contains("স্ক্রল ডাউন") || q.contains("নিচে যাও") || q.contains("নিচে নামো") || q.contains("একটু নিচে") || q.contains("আরো নিচে") ->
                 accessibilityController.scroll("down") to (if (isBn) "নিচে স্ক্রল করেছি।" else "Scrolled down.")
-            q.contains("scroll up") || q.contains("উপরে উঠাও") || q.contains("স্ক্রল আপ") || q.contains("উপরে যাও") ->
+            q.contains("scroll up") || q.contains("উপরে উঠাও") || q.contains("স্ক্রল আপ") || q.contains("উপরে যাও") || q.contains("একটু উপরে") || q.contains("আরো উপরে") ->
                 accessibilityController.scroll("up") to (if (isBn) "উপরে স্ক্রল করেছি।" else "Scrolled up.")
             q.contains("swipe up") || q.contains("next reel") || q.contains("next video") || q.contains("পরের ভিডিও") || q.contains("সোয়াইপ আপ") ->
                 accessibilityController.swipe("up") to (if (isBn) "পরের ভিডিওতে গেছি।" else "Swiped up.")
@@ -3054,6 +3086,21 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             } else tapRes.message)
         }
 
+        // 5. Bare single app name spoken directly (e.g. "YouTube", "ক্যামেরা", "ফেসবুক", "WhatsApp")
+        val directAppSet = setOf(
+            "youtube", "ইউটিউব", "facebook", "ফেসবুক", "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ",
+            "instagram", "ইনস্টাগ্রাম", "tiktok", "টিকটক", "messenger", "মেসেঞ্জার",
+            "telegram", "টেলিগ্রাম", "chrome", "ক্রোম", "camera", "ক্যামেরা",
+            "gallery", "গ্যালারি", "calculator", "ক্যালকুলেটর", "maps", "ম্যাপস",
+            "play store", "প্লে স্টোর"
+        )
+        if (q in directAppSet) {
+            val appRes = appLauncher.launchApp(rawClean)
+            if (appRes.status == ExecutionStatus.OPENED) {
+                return appRes to (if (isBn) "$rawClean ওপেন করছি।" else "Opening $rawClean.")
+            }
+        }
+
         return null
     }
 
@@ -3061,56 +3108,75 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val isBn = containsBengali(rawText)
         val q = rawText.trim().lowercase()
         val likelyInstant = q.contains("setting") || q.contains("সেটিং") || q.contains("torch") ||
-            q.contains("টর্চ") || q.contains("flashlight") || q.contains("volume") || q.contains("ভলিউম") ||
-            q.contains("সাউন্ড") || q.contains("brightness") || q.contains("আলো") || q.contains("ব্রাইটনেস") ||
+            q.contains("টর্চ") || q.contains("লাইট") || q.contains("light ") || q.contains("flashlight") ||
+            q.contains("volume") || q.contains("ভলিউম") || q.contains("সাউন্ড") ||
+            q.contains("brightness") || q.contains("আলো") || q.contains("ব্রাইটনেস") ||
             q.contains("screenshot") || q.contains("স্ক্রিনশট") || q.contains("lock") || q.contains("লক") ||
             q.contains("scroll") || q.contains("স্ক্রল") || q.contains("নিচে") || q.contains("উপরে") ||
             q.contains("swipe") || q.contains("সোয়াইপ") || q.contains("silent") || q.contains("সাইলেন্ট") ||
             q.contains("vibrate") || q.contains("ভাইব্রেট") || q.contains("download") || q.contains("ডাউনলোড") ||
-            q.contains("apk") || q.contains("এপিকে") ||
+            q.contains("apk") || q.contains("এপিকে") || q.contains("wifi") || q.contains("ওয়াইফাই") ||
+            q.contains("ওয়াইফাই") || q.contains("bluetooth") || q.contains("ব্লুটুথ") ||
+            q.contains("hotspot") || q.contains("হটস্পট") || q.contains("ডাটা") || q.contains("ফ্লাইট") ||
+            q.contains("লোকেশন") || q.contains("ডার্ক মোড") || q.contains("রিসেন্ট") ||
             q.startsWith("open ") || q.startsWith("enter ") || q.startsWith("go to ") || q.startsWith("close ") || q.startsWith("exit ") ||
-            q.startsWith("tap ") || q.startsWith("click ") || q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" চালু করো") ||
-            q.endsWith(" ঢোকো") || q.endsWith(" ঢুকো") || q.endsWith(" ঢুকে যাও") || q.endsWith(" ক্লিক করো") || q.endsWith(" ট্যাপ করো") ||
-            q.endsWith(" চাপ দাও") || q.contains("বের হয়ে") || q.contains("বের হয়ে") || q.contains("বের হও") || q.contains("বেরোও") ||
+            q.startsWith("tap ") || q.startsWith("click ") || q.endsWith(" ওপেন করো") || q.endsWith(" খোলো") || q.endsWith(" খুলো") ||
+            q.endsWith(" চালু করো") || q.endsWith(" ঢোকো") || q.endsWith(" ঢুকো") || q.endsWith(" ঢুকে যাও") || q.endsWith(" যাও") ||
+            q.endsWith(" ক্লিক করো") || q.endsWith(" ট্যাপ করো") || q.endsWith(" চাপ দাও") ||
+            q.contains("বের হয়ে") || q.contains("বের হয়ে") || q.contains("বের হও") || q.contains("বেরোও") ||
             q.contains("হোমে যাও") || q.contains("ব্যাক") || q.contains("পিছনে যাও") || q.contains("পেছনে যাও") || q.contains("ফিরে যাও") ||
-            q.contains("back") || q.contains("home") || q.contains("ব্যাটারি কত") || q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে")
+            q.contains("back") || q.contains("home") || q.contains("ব্যাটারি কত") || q.contains("কয়টা বাজে") || q.contains("কয়টা বাজে") ||
+            q in setOf(
+                "youtube", "ইউটিউব", "facebook", "ফেসবুক", "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ",
+                "instagram", "ইনস্টাগ্রাম", "tiktok", "টিকটক", "messenger", "মেসেঞ্জার",
+                "telegram", "টেলিগ্রাম", "chrome", "ক্রোম", "camera", "ক্যামেরা",
+                "gallery", "গ্যালারি", "calculator", "ক্যালকুলেটর", "maps", "ম্যাপস", "play store", "প্লে স্টোর"
+            )
         if (!likelyInstant) return false
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
+            // Execute the physical phone control FIRST with zero DB write latency!
             val match = matchPhoneAction(rawText)
             if (match == null) {
-                dispatchCommand(rawText, skipInstant = true)
+                withContext(Dispatchers.Main) {
+                    dispatchCommand(rawText, skipInstant = true)
+                }
                 return@launch
             }
             val (result, spokenReply) = match
-            conversationDao.insert(
-                ConversationMessageEntity(
-                    role = "user",
-                    text = rawText.trim(),
-                    language = if (isBn) "bn" else "en"
-                )
-            )
             _lastToolTrace.value = listOf(result)
             val displayText = if (result.status == ExecutionStatus.FAILED || result.status == ExecutionStatus.NEEDS_PERMISSION) {
                 result.message
             } else {
                 spokenReply
             }
-            conversationDao.insert(
-                ConversationMessageEntity(
-                    role = "assistant",
-                    text = displayText,
-                    language = if (isBn) "bn" else "en",
-                    toolSummary = result.toolName,
-                    executionStatus = result.status.name
-                )
-            )
             _activeStatusLine.value = ""
-            speakWithPreferredEngine(
-                text = displayText,
-                preferBengali = isBn || containsBengali(displayText),
-                autoListenAfter = _handsFreeActive.value || sessionContinuousActive
-            )
+            // Persist history in background without delaying phone control or speech!
+            viewModelScope.launch(Dispatchers.IO) {
+                conversationDao.insert(
+                    ConversationMessageEntity(
+                        role = "user",
+                        text = rawText.trim(),
+                        language = if (isBn) "bn" else "en"
+                    )
+                )
+                conversationDao.insert(
+                    ConversationMessageEntity(
+                        role = "assistant",
+                        text = displayText,
+                        language = if (isBn) "bn" else "en",
+                        toolSummary = result.toolName,
+                        executionStatus = result.status.name
+                    )
+                )
+            }
+            withContext(Dispatchers.Main.immediate) {
+                speakWithPreferredEngine(
+                    text = displayText,
+                    preferBengali = isBn || containsBengali(displayText),
+                    autoListenAfter = _handsFreeActive.value || sessionContinuousActive
+                )
+            }
         }
         return true
     }

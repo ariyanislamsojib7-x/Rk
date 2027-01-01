@@ -205,7 +205,18 @@ class JarvisAccessibilityService : AccessibilityService() {
         "কল" to listOf("call", "phone", "dialer"),
         "মেসেজ" to listOf("messages", "messaging", "sms"),
         "ক্যামেরা" to listOf("camera"),
-        "গ্যালারি" to listOf("gallery", "photos")
+        "গ্যালারি" to listOf("gallery", "photos"),
+        "লাইট" to listOf("flashlight", "torch", "light"),
+        "ফ্ল্যাশ" to listOf("flashlight", "torch"),
+        "নাইট মোড" to listOf("night light", "dark mode", "dark theme", "eye comfort"),
+        "রোটেশন" to listOf("auto-rotate", "auto rotate", "rotation"),
+        "ব্রাইটনেস" to listOf("brightness", "display"),
+        "ইউটিউব" to listOf("youtube"),
+        "ফেসবুক" to listOf("facebook"),
+        "হোয়াটসঅ্যাপ" to listOf("whatsapp"),
+        "হোয়াটসঅ্যাপ" to listOf("whatsapp"),
+        "ইনস্টাগ্রাম" to listOf("instagram"),
+        "টিকটক" to listOf("tiktok")
     )
 
     private fun expandQueryTerms(labelQuery: String): List<String> {
@@ -405,7 +416,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             moveTo(sx, sy)
             lineTo(ex, ey)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 160L)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
@@ -436,7 +447,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 node.getBoundsInScreen(rect)
                 if (rect.width() > 0 && rect.height() > 0) {
                     val path = Path().apply { moveTo(rect.centerX().toFloat(), rect.centerY().toFloat()) }
-                    val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
+                    val stroke = GestureDescription.StrokeDescription(path, 0L, 520L)
                     return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
                 }
             }
@@ -467,7 +478,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun tapCoordinate(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return dispatchGesture(gesture, null, null)
     }

@@ -204,8 +204,8 @@ class GeminiTtsPlayer {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
-                connectTimeout = 4_500
-                readTimeout = 8_500
+                connectTimeout = 3_000
+                readTimeout = 6_500
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Connection", "keep-alive")
@@ -278,7 +278,7 @@ class GeminiTtsPlayer {
      */
     private fun splitIntoSpeechChunks(text: String): List<String> {
         val trimmed = text.trim()
-        if (trimmed.length <= 130) return listOf(trimmed)
+        if (trimmed.length <= 90) return listOf(trimmed)
 
         val rawSentences = trimmed.split(Regex("(?<=[।.!?])\\s+"))
             .map { it.trim() }
@@ -292,7 +292,7 @@ class GeminiTtsPlayer {
         for (sentence in rawSentences) {
             if (current.isEmpty()) {
                 current = sentence
-            } else if (chunks.isEmpty() && current.length >= 20) {
+            } else if (chunks.isEmpty() && current.length >= 12) {
                 // Keep Chunk 1 super short so first spoken sound starts almost instantaneously
                 chunks.add(current)
                 current = sentence
@@ -318,8 +318,8 @@ class GeminiTtsPlayer {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(2048)
 
-        val smoothBuf = (minBuf * 3).coerceAtLeast(12288)
-        val track = AudioTrack.Builder()
+        val smoothBuf = (minBuf * 2).coerceAtLeast(4800)
+        val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -335,7 +335,10 @@ class GeminiTtsPlayer {
             )
             .setBufferSizeInBytes(smoothBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val track = trackBuilder.build()
         runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
 
         val boosted = ByteArray(pcmBytes.size)

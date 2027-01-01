@@ -48,7 +48,7 @@ class DirectAudioRecorder {
 
     @SuppressLint("MissingPermission")
     fun startRecording(
-        silenceTimeoutMs: Long = 120L,
+        silenceTimeoutMs: Long = 90L,
         maxDurationMs: Long = 45_000L,
         noSpeechTimeoutMs: Long = 12_000L,
         onWavReady: (ByteArray) -> Unit,
@@ -115,8 +115,8 @@ class DirectAudioRecorder {
                     val rms = computeRms(frame, read)
                     _rmsLevel.value = ((rms - 100.0) / 3400.0).toFloat().coerceIn(0.04f, 1f)
 
-                    // Adaptively track room noise floor during the first ~400ms before speech starts
-                    if (!speechStarted && calibratedFrames < 8) {
+                    // Adaptively track room noise floor during the first ~100ms before speech starts
+                    if (!speechStarted && calibratedFrames < 5) {
                         noiseFloor = if (calibratedFrames == 0) rms else (noiseFloor * 0.7 + rms * 0.3)
                         calibratedFrames++
                     }

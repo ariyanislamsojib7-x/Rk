@@ -82,7 +82,7 @@ class AccessibilityController(private val context: Context) {
         }
         repeat(maxScrolls) {
             if (!service.performScroll("down")) return@repeat
-            kotlinx.coroutines.delay(260L)
+            kotlinx.coroutines.delay(120L)
             if (service.tapElementByLabel(label)) {
                 return ToolExecutionResult(
                     toolName = "screen_tap",
@@ -186,7 +186,7 @@ class AccessibilityController(private val context: Context) {
         }
         repeat(2) {
             if (!service.performScroll("down")) return@repeat
-            kotlinx.coroutines.delay(240L)
+            kotlinx.coroutines.delay(110L)
             if (service.toggleSwitchByLabel(label, desiredOn)) {
                 return ToolExecutionResult("screen_toggle_switch", ExecutionStatus.SUCCESS, "Scrolled and toggled \"$label\".")
             }
@@ -197,15 +197,28 @@ class AccessibilityController(private val context: Context) {
     suspend fun quickSettingsToggle(tileLabel: String, desiredOn: Boolean? = null): ToolExecutionResult {
         val service = JarvisAccessibilityService.instance ?: return notEnabledResult("quick_settings_toggle")
         service.performSystemAction("quick_settings")
-        kotlinx.coroutines.delay(380L)
-        var ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
-        if (!ok) {
-            // Try tapping tile directly or swiping to page 2 of Quick Settings
-            service.performSwipe("left")
-            kotlinx.coroutines.delay(300L)
-            ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
+        var ok = false
+        var waited = 0L
+        while (waited < 360L && !ok) {
+            kotlinx.coroutines.delay(45L)
+            waited += 45L
+            if (waited >= 135L) {
+                ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
+            }
         }
-        kotlinx.coroutines.delay(220L)
+        if (!ok) {
+            // Try page 2 of Quick Settings with fast polling
+            service.performSwipe("left")
+            var page2Waited = 0L
+            while (page2Waited < 270L && !ok) {
+                kotlinx.coroutines.delay(45L)
+                page2Waited += 45L
+                if (page2Waited >= 135L) {
+                    ok = service.toggleSwitchByLabel(tileLabel, desiredOn)
+                }
+            }
+        }
+        kotlinx.coroutines.delay(80L)
         service.performSystemAction("back")
         return if (ok) {
             val state = when (desiredOn) {
