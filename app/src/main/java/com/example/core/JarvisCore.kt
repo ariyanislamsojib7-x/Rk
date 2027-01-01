@@ -158,6 +158,8 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
     private var liveLocalActionInFlight = false
     @Volatile
     private var lastLiveUserTranscript = ""
+    @Volatile
+    private var cachedLiveToolsJson: org.json.JSONArray? = null
     private var appInForeground = true
     private var lastWakeText = ""
     private var lastWakeTimeMs = 0L
@@ -1249,7 +1251,9 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             else -> "Connecting Gemini Live…"
         }
 
-        val liveToolsJson = runCatching { toolRegistry.buildGeminiLiveToolsJson() }.getOrNull()
+        val liveToolsJson = cachedLiveToolsJson ?: runCatching {
+            toolRegistry.buildGeminiLiveToolsJson().also { cachedLiveToolsJson = it }
+        }.getOrNull()
         geminiLiveClient.startSession(
             apiKey = s.customGeminiKey,
             voiceName = femaleVoice,
@@ -1423,7 +1427,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         if (_handsFreeActive.value && hasVerifiedGeminiKey()) {
                             _phase.value = AssistantPhase.IDLE
-                            scheduleNextListen(10L)
+                            scheduleNextListen(0L)
                         } else {
                             _phase.value = AssistantPhase.IDLE
                         }
@@ -1722,18 +1726,22 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             val currentSettings = settings.value
             val cachedTelemetry = _telemetry.value
             // Insert user message and read recent history + memories in parallel without slow device polling
+            // Read recent history while inserting the new user message in the background (zero wait before Gemini API!)
             val (approvedMemories, recentDb) = withContext(Dispatchers.IO) {
-                conversationDao.insert(
-                    ConversationMessageEntity(
-                        role = "user",
-                        text = displayPrompt,
-                        language = if (containsBengali(displayPrompt)) "bn" else "en"
-                    )
-                )
-                Pair(
+                val snap = Pair(
                     memoryManager.getApprovedSnapshot(),
-                    conversationDao.getRecentMessages(3).reversed().dropLast(1)
+                    conversationDao.getRecentMessages(3).reversed()
                 )
+                viewModelScope.launch(Dispatchers.IO) {
+                    conversationDao.insert(
+                        ConversationMessageEntity(
+                            role = "user",
+                            text = displayPrompt,
+                            language = if (containsBengali(displayPrompt)) "bn" else "en"
+                        )
+                    )
+                }
+                snap
             }
             val freshTelemetry = cachedTelemetry
 
@@ -2333,7 +2341,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             _phase.value = AssistantPhase.IDLE
             _activeStatusLine.value = ""
             if (autoListenAfter && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(15L)
+                scheduleNextListen(0L)
             }
             return
         }
@@ -2370,7 +2378,7 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
             if (!appInForeground && hasVerifiedGeminiKey() && _handsFreeActive.value && FloatingOverlayService.isOverlayRunning.value) {
                 ForegroundAssistantService.setPaused(false)
             } else if (autoListenAfter && hasVerifiedGeminiKey() && (_handsFreeActive.value || sessionContinuousActive)) {
-                scheduleNextListen(15L)
+                scheduleNextListen(0L)
             }
         }
 
@@ -2750,11 +2758,12 @@ class JarvisCore(application: Application) : AndroidViewModel(application) {
         val endTriggers = listOf(
             "বের হয়ে যাও", "বের হয়ে যাও", "বের হও", "বেরোও", "বেরিয়ে যাও", "বেরিয়ে যাও", "বের",
             "হোমে যাও", "হোম স্ক্রিনে যাও", "ব্যাক যাও", "ব্যাক করো", "পিছনে যাও", "পেছনে যাও", "ফিরে যাও",
-            "বন্ধ করো", "অফ করো", "অন করো", "চালু করো", "ওপেন করো", "খোলো", "খুলে দাও", "খুলো",
-            "ঢুকো", "ঢোকো", "ঢুকে যাও", "ঢুকে পড়ো", "ঢুকে পড়ো", "প্রবেশ করো", "যাও",
+            "বন্ধ করো", "বন্ধ করে দাও", "অফ করো", "অফ করে দাও", "অন করো", "অন করে দাও",
+            "চালু করো", "চালু করে দাও", "ওপেন করো", "খোলো", "খুলে দাও", "খুলে দে", "খুলো",
+            "ঢুকো", "ঢোকো", "ঢুকে যাও", "ঢুকে পড়ো", "ঢুকে পড়ো", "প্রবেশ করো", "যাও", "যা",
             "ট্যাপ করো", "ক্লিক করো", "চাপ দাও", "নামাও", "নামো", "উঠাও", "উঠো", "বাড়াও", "বাড়াও", "কমাও",
             "জ্বালাও", "জ্বালা", "নিভাও", "নাও", "পাঠিয়ে দাও", "পাঠিয়ে দাও", "লক করো", "স্ক্রিনশট নাও",
-            "সব কেটে দাও", "কেটে দাও",
+            "সব কেটে দাও", "কেটে দাও", "করে দাও", "করে দে",
             "go home", "go back", "scroll down", "scroll up", "swipe up", "swipe down",
             "turn on", "turn off", "close app", "exit app", "take screenshot", "lock screen",
             "torch on", "torch off", "light on", "light off", "flashlight on", "flashlight off", "press send", "press enter"

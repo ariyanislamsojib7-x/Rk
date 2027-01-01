@@ -542,9 +542,9 @@ class GeminiService {
                 fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
                 body = requestBody,
                 timeoutMs = when {
-                    attachedImage != null -> 18_000
+                    attachedImage != null -> 16_000
                     thinkHarder -> 28_000
-                    else -> 8_500
+                    else -> 7_500
                 },
                 maxAttempts = if (thinkHarder || attachedImage != null) 5 else 3,
                 onModelUsed = onModelUsed
@@ -635,7 +635,7 @@ class GeminiService {
             primaryModel = targetModel,
             fallbackModels = (listOf(targetModel, normalizedPrimary) + fallbackModels).distinct(),
             body = requestBody,
-            timeoutMs = 10_000,
+            timeoutMs = 9_000,
             maxAttempts = 3,
             onModelUsed = onModelUsed
         )
@@ -837,7 +837,7 @@ class GeminiService {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = if (timeoutMs <= 10_000) 4_500 else 8_000
+            connectTimeout = if (timeoutMs <= 10_000) 3_000 else 7_000
             readTimeout = timeoutMs
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "application/json")

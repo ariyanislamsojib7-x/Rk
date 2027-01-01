@@ -513,9 +513,19 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     initialTab = utilityInitialTab,
                     settings = settings,
                     geminiService = jarvisCore.geminiService,
-                    onSaveCartesiaSession = { key, voiceId, voiceName, verified ->
+                    onSaveCartesiaSession = { key, voiceId, voiceName, verified, language ->
                         scope.launch {
-                            jarvisCore.settingsManager.saveCartesiaSession(key, voiceId, voiceName, verified)
+                            jarvisCore.settingsManager.saveCartesiaSession(key, voiceId, voiceName, verified, language)
+                        }
+                    },
+                    onSelectCartesiaVoice = { voiceId, voiceName ->
+                        scope.launch {
+                            jarvisCore.settingsManager.selectCartesiaVoice(voiceId, voiceName)
+                        }
+                    },
+                    onRemoveCartesiaVoice = { voiceId ->
+                        scope.launch {
+                            jarvisCore.settingsManager.removeCartesiaVoice(voiceId)
                         }
                     },
                     onClearCartesiaSession = {
@@ -1021,15 +1031,7 @@ private fun TaspiyaApp(jarvisCore: JarvisCore) {
                     )
                 }
             }
-            val showFloatingAi = currentScreen !in setOf(
-                TaspiyaScreen.HOME,
-                TaspiyaScreen.CHAT,
-                TaspiyaScreen.VOICE_STUDIO,
-                TaspiyaScreen.CAMERA_VISION,
-                TaspiyaScreen.QR_STUDIO,
-                TaspiyaScreen.CHARACTER_SHOWCASE,
-                TaspiyaScreen.CHARACTER_CUSTOMIZE
-            )
+            val showFloatingAi = currentScreen == TaspiyaScreen.FEATURE_HUB
             if (showFloatingAi) {
                 FloatingActionButton(
                     onClick = { currentScreen = TaspiyaScreen.VOICE_STUDIO },

@@ -38,10 +38,22 @@ object CartesiaAiClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val MODEL_CANDIDATES = listOf("sonic-3.6", "sonic-3.5", "sonic-3", "sonic-2")
 
+    private data class WinningCombo(
+        val modelId: String,
+        val container: String,
+        val encoding: String,
+        val targetExt: String,
+        val useObjectVoice: Boolean,
+        val useXApiKey: Boolean
+    )
+
+    @Volatile
+    private var cachedCombo: WinningCombo? = null
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
     suspend fun verifyVoice(apiKey: String, voiceId: String): CartesiaVerifyResult = withContext(Dispatchers.IO) {
@@ -142,74 +154,80 @@ object CartesiaAiClient {
         )
         var lastError = "Cartesia synthesis failed."
 
-        for (modelId in MODEL_CANDIDATES) {
-            for ((container, encoding, targetExt) in formatCandidates) {
-                for (useObjectVoice in listOf(true, false)) {
-                    val payload = JSONObject().apply {
-                        put("model_id", modelId)
-                        put("transcript", cleanText)
-                        if (useObjectVoice) {
-                            put("voice", JSONObject().apply {
-                                put("mode", "id")
-                                put("id", cleanVoice)
-                            })
-                        } else {
-                            put("voice", cleanVoice)
+        val defaultCombos = buildList {
+            for (modelId in MODEL_CANDIDATES) {
+                for ((container, encoding, targetExt) in formatCandidates) {
+                    for (useObjectVoice in listOf(true, false)) {
+                        for (useXApiKey in listOf(false, true)) {
+                            add(WinningCombo(modelId, container, encoding, targetExt, useObjectVoice, useXApiKey))
                         }
-                        put("output_format", JSONObject().apply {
-                            put("container", container)
-                            if (encoding.isNotBlank()) put("encoding", encoding)
-                            put("sample_rate", 44100)
-                            if (container == "mp3") put("bit_rate", 128000)
-                        })
-                        if (!resolvedLang.isNullOrBlank()) {
-                            put("language", resolvedLang)
-                        }
-                    }.toString()
-
-                    // Try Bearer first, fallback to X-API-Key if 401/403
-                    var tryNext = false
-                    for (useXApiKey in listOf(false, true)) {
-                        val req = Request.Builder()
-                            .url("$BASE_URL/tts/bytes")
-                            .post(payload.toRequestBody(JSON_MEDIA))
-                            .header("Cartesia-Version", CARTESIA_VERSION)
-                            .header("Content-Type", "application/json")
-                            .apply {
-                                if (useXApiKey) header("X-API-Key", cleanKey)
-                                else header("Authorization", "Bearer $cleanKey")
-                            }
-                            .build()
-
-                        try {
-                            client.newCall(req).execute().use { resp ->
-                                if (resp.isSuccessful) {
-                                    val bytes = resp.body?.bytes()
-                                    if (bytes != null && bytes.size > 44) {
-                                        val finalFile = saveNormalizedAudio(bytes, outputFile, targetExt, 44100)
-                                        return@withContext Result.success(finalFile)
-                                    }
-                                    lastError = "Cartesia returned empty audio."
-                                } else {
-                                    val errBody = resp.body?.string().orEmpty()
-                                    lastError = formatHttpError(resp.code, errBody)
-                                    if (resp.code == 401 || resp.code == 403) {
-                                        // Retry with X-API-Key header
-                                    } else if (resp.code == 400 || resp.code == 404 || resp.code == 422) {
-                                        tryNext = true
-                                    } else {
-                                        return@withContext Result.failure(IllegalStateException(lastError))
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-                            return@withContext Result.failure(
-                                IllegalStateException("Network error: ${e.localizedMessage ?: "Check internet"}")
-                            )
-                        }
-                        if (tryNext) break
                     }
                 }
+            }
+        }
+        val orderedCombos = buildList {
+            cachedCombo?.let { add(it) }
+            addAll(defaultCombos.filterNot { it == cachedCombo })
+        }
+
+        for (combo in orderedCombos) {
+            val payload = JSONObject().apply {
+                put("model_id", combo.modelId)
+                put("transcript", cleanText)
+                if (combo.useObjectVoice) {
+                    put("voice", JSONObject().apply {
+                        put("mode", "id")
+                        put("id", cleanVoice)
+                    })
+                } else {
+                    put("voice", cleanVoice)
+                }
+                put("output_format", JSONObject().apply {
+                    put("container", combo.container)
+                    if (combo.encoding.isNotBlank()) put("encoding", combo.encoding)
+                    put("sample_rate", 44100)
+                    if (combo.container == "mp3") put("bit_rate", 128000)
+                })
+                if (!resolvedLang.isNullOrBlank()) {
+                    put("language", resolvedLang)
+                }
+            }.toString()
+
+            val req = Request.Builder()
+                .url("$BASE_URL/tts/bytes")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .header("Cartesia-Version", CARTESIA_VERSION)
+                .header("Content-Type", "application/json")
+                .apply {
+                    if (combo.useXApiKey) header("X-API-Key", cleanKey)
+                    else header("Authorization", "Bearer $cleanKey")
+                }
+                .build()
+
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val bytes = resp.body?.bytes()
+                        if (bytes != null && bytes.size > 44) {
+                            cachedCombo = combo
+                            val finalFile = saveNormalizedAudio(bytes, outputFile, combo.targetExt, 44100)
+                            return@withContext Result.success(finalFile)
+                        }
+                        lastError = "Cartesia returned empty audio."
+                    } else {
+                        val errBody = resp.body?.string().orEmpty()
+                        lastError = formatHttpError(resp.code, errBody)
+                        if (resp.code == 401 || resp.code == 403 || resp.code == 400 || resp.code == 404 || resp.code == 422) {
+                            // Try next candidate combo
+                        } else {
+                            return@withContext Result.failure(IllegalStateException(lastError))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                return@withContext Result.failure(
+                    IllegalStateException("Network error: ${e.localizedMessage ?: "Check internet"}")
+                )
             }
         }
 

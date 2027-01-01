@@ -105,7 +105,9 @@ fun UtilitiesHubScreen(
     initialTab: Int = 0,
     settings: AssistantSettings = AssistantSettings(),
     geminiService: GeminiService = remember { GeminiService() },
-    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean) -> Unit = { _, _, _, _ -> },
+    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean, language: String) -> Unit = { _, _, _, _, _ -> },
+    onSelectCartesiaVoice: (voiceId: String, voiceName: String) -> Unit = { _, _ -> },
+    onRemoveCartesiaVoice: (voiceId: String) -> Unit = {},
     onClearCartesiaSession: () -> Unit = {},
     loans: List<LoanEntity>,
     clipboardItems: List<ClipboardEntity>,
@@ -158,6 +160,8 @@ fun UtilitiesHubScreen(
                 settings = settings,
                 geminiService = geminiService,
                 onSaveCartesiaSession = onSaveCartesiaSession,
+                onSelectCartesiaVoice = onSelectCartesiaVoice,
+                onRemoveCartesiaVoice = onRemoveCartesiaVoice,
                 onClearCartesiaSession = onClearCartesiaSession
             )
             2 -> ClipboardManagerTab(

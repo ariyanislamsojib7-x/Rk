@@ -82,6 +82,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ai.GeminiService
 import com.example.data.AssistantSettings
+import com.example.data.CartesiaVoicePreset
+import com.example.data.deserializeCartesiaVoices
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCoral
 import com.example.ui.theme.StatusEmerald
@@ -112,7 +114,9 @@ import java.util.Locale
 fun VoiceRecorderStudioTab(
     settings: AssistantSettings,
     geminiService: GeminiService,
-    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean) -> Unit,
+    onSaveCartesiaSession: (apiKey: String, voiceId: String, voiceName: String, verified: Boolean, language: String) -> Unit,
+    onSelectCartesiaVoice: (voiceId: String, voiceName: String) -> Unit = { _, _ -> },
+    onRemoveCartesiaVoice: (voiceId: String) -> Unit = {},
     onClearCartesiaSession: () -> Unit
 ) {
     val context = LocalContext.current
@@ -134,14 +138,24 @@ fun VoiceRecorderStudioTab(
     var importIsMale by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
 
-    // Cartesia AI form state
+    // Cartesia AI form state (supports multiple saved Voice IDs)
     var cartesiaKeyDraft by remember(settings.cartesiaApiKey) { mutableStateOf(settings.cartesiaApiKey) }
-    var cartesiaVoiceDraft by remember(settings.cartesiaVoiceId) { mutableStateOf(settings.cartesiaVoiceId) }
+    var cartesiaVoiceDraft by remember { mutableStateOf(settings.cartesiaVoiceId) }
+    var cartesiaLabelDraft by remember { mutableStateOf("") }
     var showCartesiaKey by remember { mutableStateOf(false) }
     var verifyingCartesia by remember { mutableStateOf(false) }
     var cartesiaStatusMsg by remember { mutableStateOf<String?>(null) }
     var cartesiaErrorMsg by remember { mutableStateOf<String?>(null) }
     var cartesiaTextDraft by remember { mutableStateOf("") }
+    val savedCartesiaVoices = remember(settings.cartesiaSavedVoicesJson, settings.cartesiaVoiceId, settings.cartesiaVoiceName, settings.cartesiaVerified) {
+        val list = deserializeCartesiaVoices(settings.cartesiaSavedVoicesJson).toMutableList()
+        if (settings.cartesiaVerified && settings.cartesiaVoiceId.isNotBlank() &&
+            list.none { it.id.equals(settings.cartesiaVoiceId, ignoreCase = true) }
+        ) {
+            list.add(0, CartesiaVoicePreset(settings.cartesiaVoiceId, settings.cartesiaVoiceName.ifBlank { "Saved Voice" }))
+        }
+        list.toList()
+    }
 
     // Recording & conversion state
     val pcmRecorder = remember { WavPcmRecorder() }
@@ -654,9 +668,17 @@ fun VoiceRecorderStudioTab(
                 OutlinedTextField(
                     value = cartesiaVoiceDraft,
                     onValueChange = { cartesiaVoiceDraft = it; cartesiaErrorMsg = null },
-                    label = { Text("Cartesia Voice ID") },
+                    label = { Text("Cartesia Voice ID (add new or multiple)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("cartesia_voice_id_input")
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cartesiaLabelDraft,
+                    onValueChange = { cartesiaLabelDraft = it },
+                    label = { Text("Custom Voice Label (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("cartesia_voice_label_input")
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -667,13 +689,16 @@ fun VoiceRecorderStudioTab(
                                 verifyingCartesia = true
                                 cartesiaErrorMsg = null
                                 cartesiaStatusMsg = null
-                                val res = CartesiaAiClient.verifyVoice(cartesiaKeyDraft, cartesiaVoiceDraft)
+                                val targetId = cartesiaVoiceDraft.trim()
+                                val res = CartesiaAiClient.verifyVoice(cartesiaKeyDraft, targetId)
                                 if (res.ok) {
-                                    onSaveCartesiaSession(cartesiaKeyDraft, cartesiaVoiceDraft, res.voiceName, true)
-                                    cartesiaStatusMsg = "Connected: ${res.voiceName}" +
+                                    val finalName = cartesiaLabelDraft.trim().ifBlank { res.voiceName }
+                                    onSaveCartesiaSession(cartesiaKeyDraft, targetId, finalName, true, res.language)
+                                    cartesiaStatusMsg = "Saved & selected: $finalName" +
                                         (if (res.language.isNotBlank()) " (${res.language})" else "")
+                                    cartesiaVoiceDraft = ""
+                                    cartesiaLabelDraft = ""
                                 } else {
-                                    onSaveCartesiaSession(cartesiaKeyDraft, cartesiaVoiceDraft, "", false)
                                     cartesiaErrorMsg = res.errorMessage ?: "Verification failed."
                                 }
                                 verifyingCartesia = false
@@ -684,7 +709,7 @@ fun VoiceRecorderStudioTab(
                         if (verifyingCartesia) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         } else {
-                            Text("Connect & Verify")
+                            Text(if (savedCartesiaVoices.isEmpty()) "Connect & Verify" else "Add & Verify Voice")
                         }
                     }
                     if (settings.cartesiaVerified || settings.cartesiaApiKey.isNotBlank()) {
@@ -693,6 +718,7 @@ fun VoiceRecorderStudioTab(
                                 onClearCartesiaSession()
                                 cartesiaKeyDraft = ""
                                 cartesiaVoiceDraft = ""
+                                cartesiaLabelDraft = ""
                                 cartesiaStatusMsg = null
                                 cartesiaErrorMsg = null
                             },
@@ -708,6 +734,75 @@ fun VoiceRecorderStudioTab(
                     Spacer(Modifier.height(6.dp))
                     Text(it, style = MaterialTheme.typography.bodySmall, color = StatusCoral)
                 }
+                if (savedCartesiaVoices.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Saved Cartesia Voices (${savedCartesiaVoices.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    savedCartesiaVoices.forEach { preset ->
+                        val isActiveVoice = preset.id.equals(settings.cartesiaVoiceId, ignoreCase = true)
+                        Surface(
+                            onClick = {
+                                onSelectCartesiaVoice(preset.id, preset.name.ifBlank { "Cartesia Voice" })
+                                cartesiaStatusMsg = "Active voice: ${preset.name.ifBlank { preset.id.take(8) }}"
+                                cartesiaErrorMsg = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActiveVoice) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isActiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("cartesia_preset_${preset.id.take(8)}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isActiveVoice) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Active voice", tint = StatusEmerald, modifier = Modifier.size(15.dp))
+                                        }
+                                        Text(
+                                            preset.name.ifBlank { "Cartesia Voice" },
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1
+                                        )
+                                        if (preset.language.isNotBlank()) {
+                                            Text(
+                                                "(${preset.language})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = StatusEmerald
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "${preset.id.take(10)}…${preset.id.takeLast(6)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveCartesiaVoice(preset.id) }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove Cartesia voice ID",
+                                        tint = StatusCoral
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Note: Cartesia-তে সরাসরি audio-to-audio /voice-changer বন্ধ হয়েছে। তাই রেকর্ড করলে আপনার কথা টেক্সটে কনভার্ট করে (Gemini key দিয়ে) সরাসরি Cartesia Sonic 3.6 ভয়েসে নতুন অডিও তৈরি হবে। চাইলে নিচে সরাসরি টেক্সট লিখেও তৈরি করতে পারেন:",
@@ -719,17 +814,18 @@ fun VoiceRecorderStudioTab(
                     value = cartesiaTextDraft,
                     onValueChange = { cartesiaTextDraft = it },
                     label = { Text("Optional: Type Bengali/English text for Cartesia") },
-                    maxLines = 3,
+                    maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (cartesiaTextDraft.isNotBlank()) {
+                    val activeLabel = settings.cartesiaVoiceName.ifBlank { "Cartesia AI" }
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
-                        enabled = !isProcessing && settings.cartesiaVerified,
+                        enabled = !isProcessing && settings.cartesiaVerified && settings.cartesiaVoiceId.isNotBlank(),
                         onClick = {
                             scope.launch {
                                 isProcessing = true
-                                processingLabel = "Generating Cartesia AI voice…"
+                                processingLabel = "Generating with $activeLabel…"
                                 statusError = null
                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                                 val outFile = File(DeviceUtilitiesEngine.recordingsDir(context), "CARTESIA_${stamp}.wav")
@@ -753,7 +849,7 @@ fun VoiceRecorderStudioTab(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Generate with Cartesia AI")
+                        Text("Generate with $activeLabel")
                     }
                 }
             }

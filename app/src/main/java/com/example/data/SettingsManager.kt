@@ -189,6 +189,7 @@ data class AssistantSettings(
     val cartesiaVoiceId: String = "",
     val cartesiaVoiceName: String = "",
     val cartesiaVerified: Boolean = false,
+    val cartesiaSavedVoicesJson: String = "",
     val selectedGeminiVoiceName: String = "Aoede",
     val geminiModelId: String = "gemini-3.8-flash",
     val geminiKeyVerified: Boolean = false,
@@ -281,6 +282,7 @@ class SettingsManager(private val context: Context) {
         val CARTESIA_VOICE_ID = stringPreferencesKey("cartesia_voice_id")
         val CARTESIA_VOICE_NAME = stringPreferencesKey("cartesia_voice_name")
         val CARTESIA_VERIFIED = booleanPreferencesKey("cartesia_verified")
+        val CARTESIA_SAVED_VOICES = stringPreferencesKey("cartesia_saved_voices_json")
         val GEMINI_VOICE_NAME = stringPreferencesKey("selected_gemini_voice_name")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model_id")
         val GEMINI_KEY_VERIFIED = booleanPreferencesKey("gemini_key_verified")
@@ -396,6 +398,7 @@ class SettingsManager(private val context: Context) {
             cartesiaVoiceId = prefs[Keys.CARTESIA_VOICE_ID] ?: "",
             cartesiaVoiceName = prefs[Keys.CARTESIA_VOICE_NAME] ?: "",
             cartesiaVerified = prefs[Keys.CARTESIA_VERIFIED] ?: false,
+            cartesiaSavedVoicesJson = prefs[Keys.CARTESIA_SAVED_VOICES] ?: "",
             selectedGeminiVoiceName = sanitizeFemaleGeminiVoice(prefs[Keys.GEMINI_VOICE_NAME] ?: d.selectedGeminiVoiceName),
             geminiModelId = prefs[Keys.GEMINI_MODEL] ?: d.geminiModelId,
             geminiKeyVerified = prefs[Keys.GEMINI_KEY_VERIFIED] ?: false,
@@ -525,12 +528,67 @@ class SettingsManager(private val context: Context) {
     suspend fun updateElevenLabsApiKey(key: String) = editString(Keys.ELEVEN_KEY, key.trim())
     suspend fun updateElevenLabsVoiceId(voiceId: String) = editString(Keys.ELEVEN_VOICE, voiceId.trim().ifEmpty { "EXAVITQu4vr4xnSDxMaL" })
     suspend fun updateElevenLabsModelId(modelId: String) = editString(Keys.ELEVEN_MODEL, modelId.trim().ifEmpty { "eleven_v3" })
-    suspend fun saveCartesiaSession(apiKey: String, voiceId: String, voiceName: String, verified: Boolean) {
+    suspend fun saveCartesiaSession(
+        apiKey: String,
+        voiceId: String,
+        voiceName: String,
+        verified: Boolean,
+        language: String = ""
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanId = voiceId.trim()
+        val cleanName = voiceName.trim()
         context.jarvisDataStore.edit {
-            it[Keys.CARTESIA_KEY] = apiKey.trim()
-            it[Keys.CARTESIA_VOICE_ID] = voiceId.trim()
-            it[Keys.CARTESIA_VOICE_NAME] = voiceName.trim()
+            it[Keys.CARTESIA_KEY] = cleanKey
+            it[Keys.CARTESIA_VOICE_ID] = cleanId
+            it[Keys.CARTESIA_VOICE_NAME] = cleanName
             it[Keys.CARTESIA_VERIFIED] = verified
+            if (verified && cleanId.isNotBlank()) {
+                val existing = deserializeCartesiaVoices(it[Keys.CARTESIA_SAVED_VOICES].orEmpty()).toMutableList()
+                val idx = existing.indexOfFirst { p -> p.id.equals(cleanId, ignoreCase = true) }
+                val updatedPreset = CartesiaVoicePreset(
+                    id = cleanId,
+                    name = cleanName.ifBlank { "Cartesia Voice" },
+                    language = language.trim()
+                )
+                if (idx >= 0) {
+                    existing[idx] = updatedPreset
+                } else {
+                    existing.add(updatedPreset)
+                }
+                it[Keys.CARTESIA_SAVED_VOICES] = serializeCartesiaVoices(existing)
+            }
+        }
+    }
+    suspend fun selectCartesiaVoice(voiceId: String, voiceName: String) {
+        val cleanId = voiceId.trim()
+        if (cleanId.isBlank()) return
+        context.jarvisDataStore.edit {
+            it[Keys.CARTESIA_VOICE_ID] = cleanId
+            it[Keys.CARTESIA_VOICE_NAME] = voiceName.trim().ifBlank { "Cartesia Voice" }
+            if (!it[Keys.CARTESIA_KEY].isNullOrBlank()) {
+                it[Keys.CARTESIA_VERIFIED] = true
+            }
+        }
+    }
+    suspend fun removeCartesiaVoice(voiceId: String) {
+        val cleanId = voiceId.trim()
+        context.jarvisDataStore.edit {
+            val remaining = deserializeCartesiaVoices(it[Keys.CARTESIA_SAVED_VOICES].orEmpty())
+                .filterNot { p -> p.id.equals(cleanId, ignoreCase = true) }
+            it[Keys.CARTESIA_SAVED_VOICES] = serializeCartesiaVoices(remaining)
+            val currentId = it[Keys.CARTESIA_VOICE_ID].orEmpty()
+            if (currentId.equals(cleanId, ignoreCase = true)) {
+                val next = remaining.firstOrNull()
+                if (next != null) {
+                    it[Keys.CARTESIA_VOICE_ID] = next.id
+                    it[Keys.CARTESIA_VOICE_NAME] = next.name
+                } else {
+                    it[Keys.CARTESIA_VOICE_ID] = ""
+                    it[Keys.CARTESIA_VOICE_NAME] = ""
+                    it[Keys.CARTESIA_VERIFIED] = false
+                }
+            }
         }
     }
     suspend fun clearCartesiaSession() {
@@ -539,6 +597,7 @@ class SettingsManager(private val context: Context) {
             it[Keys.CARTESIA_VOICE_ID] = ""
             it[Keys.CARTESIA_VOICE_NAME] = ""
             it[Keys.CARTESIA_VERIFIED] = false
+            it[Keys.CARTESIA_SAVED_VOICES] = ""
         }
     }
     suspend fun updateSelectedGeminiVoiceName(name: String) = editString(Keys.GEMINI_VOICE_NAME, sanitizeFemaleGeminiVoice(name))
@@ -590,6 +649,50 @@ class SettingsManager(private val context: Context) {
     private suspend fun editInt(key: Preferences.Key<Int>, value: Int) {
         context.jarvisDataStore.edit { it[key] = value }
     }
+}
+
+data class CartesiaVoicePreset(
+    val id: String,
+    val name: String = "",
+    val language: String = ""
+)
+
+fun serializeCartesiaVoices(voices: List<CartesiaVoicePreset>): String {
+    val arr = org.json.JSONArray()
+    voices.forEach { v ->
+        if (v.id.isNotBlank()) {
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", v.id.trim())
+                    put("name", v.name.trim())
+                    put("language", v.language.trim())
+                }
+            )
+        }
+    }
+    return arr.toString()
+}
+
+fun deserializeCartesiaVoices(raw: String): List<CartesiaVoicePreset> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(raw)
+        val out = mutableListOf<CartesiaVoicePreset>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            if (id.isNotBlank()) {
+                out.add(
+                    CartesiaVoicePreset(
+                        id = id,
+                        name = obj.optString("name").trim(),
+                        language = obj.optString("language").trim()
+                    )
+                )
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
 }
 
 /**

@@ -79,7 +79,7 @@ class GeminiLiveClient {
     }
 
     private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // Required for persistent WebSockets
         .pingInterval(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
@@ -557,7 +557,7 @@ class GeminiLiveClient {
     private fun shouldDropStaleAudio(): Boolean {
         if (!suppressStaleModelAudio.get()) return false
         val elapsed = System.currentTimeMillis() - bargeInTriggeredAtMs
-        if (elapsed > 140L) {
+        if (elapsed > 100L) {
             // Enough time passed for the server to switch to the user's new turn.
             suppressStaleModelAudio.set(false)
             return false
@@ -597,7 +597,7 @@ class GeminiLiveClient {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(MIC_CHUNK_BYTES * 2)
 
-            val bufferSize = minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 6)
+            val bufferSize = minBuf.coerceAtLeast(MIC_CHUNK_BYTES * 4)
             var sourceIndex = 0
             val initialRecord = createAudioRecordWithFallback(bufferSize, sourceIndex)
             if (initialRecord == null) {
@@ -682,11 +682,11 @@ class GeminiLiveClient {
 
                     val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
 
-                    // Before setupComplete finishes, keep the latest 200ms (10 frames) so opening syllables are never dropped!
+                    // Before setupComplete finishes, keep the latest 240ms (12 frames) so opening syllables are never dropped!
                     val ws = readyWs
                     if (ws == null || !setupComplete.get()) {
                         preSetupQueue.offer(chunk)
-                        while (preSetupQueue.size > 10) preSetupQueue.poll()
+                        while (preSetupQueue.size > 12) preSetupQueue.poll()
                         continue
                     }
 
@@ -704,9 +704,9 @@ class GeminiLiveClient {
                         preBargeInRing.addLast(chunk)
                         if (preBargeInRing.size > 5) preBargeInRing.removeFirst()
 
-                        val bargeInThreshold = if (hasHardwareAec) 850.0 else 1850.0
-                        val neededFrames = if (hasHardwareAec) 3 else 4 // ~60-80ms sustained voice for instant interruption
-                        if (speakingElapsed > 180L && rms >= bargeInThreshold) {
+                        val bargeInThreshold = if (hasHardwareAec) 800.0 else 1800.0
+                        val neededFrames = if (hasHardwareAec) 2 else 3 // ~40-60ms sustained voice for instant interruption
+                        if (speakingElapsed > 130L && rms >= bargeInThreshold) {
                             consecutiveBargeInFrames++
                             if (consecutiveBargeInFrames >= neededFrames) {
                                 consecutiveBargeInFrames = 0
@@ -828,15 +828,15 @@ class GeminiLiveClient {
                         }
                         continue
                     }
-                    val pcm = pcmOutQueue.poll(4, TimeUnit.MILLISECONDS)
+                    val pcm = pcmOutQueue.poll(3, TimeUnit.MILLISECONDS)
                     if (pcm != null) {
                         if (flushRequested.get()) continue
                         lastPlaybackByteTimeMs = System.currentTimeMillis()
-                        val boosted = boostPcmGain(pcm, 1.30f)
-                        track.write(boosted, 0, boosted.size)
+                        boostPcmGainInPlace(pcm, 1.30f)
+                        track.write(pcm, 0, pcm.size)
                     } else if (_isSpeaking.value) {
                         val elapsed = System.currentTimeMillis() - lastPlaybackByteTimeMs
-                        val readyToReopen = (serverTurnComplete.get() && elapsed > 80L) || elapsed > 700L
+                        val readyToReopen = (serverTurnComplete.get() && elapsed > 45L) || elapsed > 550L
                         if (readyToReopen) {
                             serverTurnComplete.set(false)
                             _isSpeaking.value = false
@@ -858,19 +858,17 @@ class GeminiLiveClient {
         }
     }
 
-    private fun boostPcmGain(pcm: ByteArray, gain: Float): ByteArray {
-        val out = ByteArray(pcm.size)
+    private fun boostPcmGainInPlace(pcm: ByteArray, gain: Float) {
         var i = 0
         while (i + 1 < pcm.size) {
             val lo = pcm[i].toInt() and 0xFF
             val hi = pcm[i + 1].toInt()
             val sample = ((hi shl 8) or lo).toShort().toInt()
             val amplified = (sample * gain).toInt().coerceIn(-32768, 32767)
-            out[i] = (amplified and 0xFF).toByte()
-            out[i + 1] = ((amplified shr 8) and 0xFF).toByte()
+            pcm[i] = (amplified and 0xFF).toByte()
+            pcm[i + 1] = ((amplified shr 8) and 0xFF).toByte()
             i += 2
         }
-        return out
     }
 
     private fun flushPlayback() {
